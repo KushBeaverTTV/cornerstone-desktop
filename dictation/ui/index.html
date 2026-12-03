@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cornerstone Dictation</title>
+<style>
+:root{--bg:#0b0b0d;--bg2:#17171b;--bg0:#070708;--fg:#f0f0ec;--fg2:#b4b4b0;--mut:#77777c;--line:#2a2a30;--acc:#fcee0a;--accfg:#0b0b0d;--red:#ff2e4d;--green:#3ddc84;--blue:#3aa0ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.app{display:grid;grid-template-columns:210px 1fr;height:100%}
+nav{background:var(--bg0);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:4px}
+.brand{font-weight:700;letter-spacing:.04em;padding:4px 10px 16px;display:flex;align-items:center;gap:9px}
+.bars{display:flex;gap:2px;align-items:center;height:18px}
+.bars i{width:3px;border-radius:2px;background:var(--acc);height:6px}
+.bars i:nth-child(2){height:12px}.bars i:nth-child(3){height:18px}.bars i:nth-child(4){height:10px}.bars i:nth-child(5){height:5px}
+.rec .bars i{background:var(--red);animation:b .7s ease-in-out infinite alternate}
+.rec .bars i:nth-child(2n){animation-delay:.25s}
+@keyframes b{to{height:4px}}
+nav button{background:none;border:0;text-align:left;padding:9px 10px;border-radius:7px;cursor:pointer;color:var(--fg2)}
+nav button:hover{background:var(--bg2)}
+nav button.on{background:var(--bg2);color:var(--fg);box-shadow:inset 3px 0 0 var(--acc)}
+nav .sp{flex:1}
+.pill{font-size:12px;padding:8px 10px;border-radius:7px;background:var(--bg2);color:var(--fg2);display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mut);flex:none}
+.dot.recording{background:var(--red)}.dot.processing{background:var(--blue)}.dot.idle{background:var(--green)}.dot.error,.dot.nokey{background:var(--red)}
+main{overflow:auto;padding:26px 30px 60px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 20px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:26px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card b{display:block;font-size:26px;font-weight:650;line-height:1.2}
+.card span{color:var(--mut);font-size:12px}
+.chart{display:flex;align-items:flex-end;gap:3px;height:110px;padding-top:8px}
+.chart div{flex:1;background:var(--acc);border-radius:2px 2px 0 0;min-height:2px;opacity:.85}
+.chart div.z{background:var(--line)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{background:var(--bg2);border:1px solid var(--line);border-radius:7px;padding:7px 13px;cursor:pointer}
+.btn:hover{border-color:var(--mut)}
+.btn.p{background:var(--acc);color:var(--accfg);border-color:var(--acc);font-weight:600}
+.btn.d{color:var(--red)}
+.btn.s{padding:3px 9px;font-size:12px}
+input[type=text],input[type=password],input[type=number],input[type=search],select,textarea{background:var(--bg0);border:1px solid var(--line);border-radius:7px;padding:7px 10px;min-width:0}
+input:focus,select:focus,textarea:focus{outline:1px solid var(--acc);border-color:var(--acc)}
+textarea{width:100%;min-height:300px;font:13px/1.5 ui-monospace,"JetBrains Mono",monospace;resize:vertical}
+.item{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:8px}
+.item p{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.meta{color:var(--mut);font-size:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.meta .r{margin-left:auto;display:flex;gap:6px}
+.raw{color:var(--fg2);font-size:13px;border-left:2px solid var(--line);padding-left:10px;margin:6px 0}
+.set{display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:10px 18px;align-items:center;max-width:820px}
+.set label{color:var(--fg2)}
+.set small{display:block;color:var(--mut)}
+.tw{display:flex;gap:8px;flex-wrap:wrap}.tw input{flex:1;min-width:160px}
+@media (max-width:900px){.set{grid-template-columns:1fr;gap:4px 0}.set>label{margin-top:10px}}
+.bar{display:flex;align-items:center;gap:10px;margin:6px 0}
+.bar i{display:block;height:8px;border-radius:4px;background:var(--acc)}
+.bar span{color:var(--fg2);min-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar em{color:var(--mut);font-style:normal;font-size:12px}
+#toast{position:fixed;right:20px;bottom:20px;background:var(--bg2);border:1px solid var(--line);border-left:3px solid var(--acc);padding:10px 14px;border-radius:8px;display:none;max-width:380px}
+#toast.bad{border-left-color:var(--red)}
+.empty{color:var(--mut);padding:30px 0;text-align:center}
+.warn{border-left:3px solid var(--red);padding:10px 14px;background:var(--bg2);border-radius:8px;margin-bottom:16px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <nav>
+    <div class="brand"><span class="bars"><i></i><i></i><i></i><i></i><i></i></span>CORNERSTONE</div>
+    <button data-tab="home" class="on">Home</button>
+    <button data-tab="history">History</button>
+    <button data-tab="dictionary">Dictionary</button>
+    <button data-tab="snippets">Snippets</button>
+    <button data-tab="styles">Styles</button>
+    <button data-tab="settings">Settings</button>
+    <div class="sp"></div>
+    <div class="pill"><span class="dot" id="dot"></span><span id="statusText">Idle</span></div>
+    <button class="btn p" id="talk" style="text-align:center;margin-top:8px;color:var(--accfg)">Start dictating</button>
+  </nav>
+  <main>
+    <section id="home">
+      <h1>Home</h1><p class="sub" id="homeSub"></p>
+      <div class="warn" id="keyWarn" hidden></div>
+      <div class="grid" id="cards"></div>
+      <h2>Try it</h2>
+      <textarea id="try" style="min-height:70px;font:inherit" placeholder="Click here, hold your dictation key and talk. The button on the left dictates into this box too."></textarea>
+      <h2>Words per day, last 30 days</h2>
+      <div class="card"><div class="chart" id="chart"></div></div>
+      <h2>Where you dictate</h2>
+      <div class="card" id="apps"></div>
+      <h2>Latest</h2>
+      <div id="latest"></div>
+    </section>
+    <section id="history" hidden>
+      <h1>History</h1><p class="sub">Everything you dictated, newest first. Stored only on this machine.</p>
+      <div class="row" style="margin-bottom:14px"><input type="search" id="hq" placeholder="Search text or app" style="flex:1;max-width:420px"><span class="meta" id="hcount"></span><button class="btn d" id="hclear" style="margin-left:auto">Delete all</button></div>
+      <div id="hlist"></div>
+      <div class="row" style="justify-content:center"><button class="btn" id="hmore" hidden>Show more</button></div>
+    </section>
+    <section id="dictionary" hidden>
+      <h1>Dictionary</h1><p class="sub">Names and terms the transcriber should spell your way, and fixes for words it keeps getting wrong.</p>
+      <h2>Vocabulary</h2><p class="sub">Comma-separated terms. Lines starting with # are notes.</p>
+      <textarea id="f_vocabulary" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn p" data-save="vocabulary">Save vocabulary</button></div>
+      <h2>Corrections</h2><p class="sub">One per line: <code>what it types =&gt; what it should be</code></p>
+      <textarea id="f_replacements" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn p" data-save="replacements">Save corrections</button></div>
+    </section>
+    <section id="snippets" hidden>
+      <h1>Snippets</h1><p class="sub">Say a short phrase, get a longer text typed. One per line: <code>what you say =&gt; what gets typed</code>. Use <code>\n</code> for a line break.</p>
+      <textarea id="f_snippets" spellcheck="false" placeholder="my email => someone@example.com"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn p" data-save="snippets">Save snippets</button></div>
+    </section>
+    <section id="styles" hidden>
+      <h1>Styles</h1><p class="sub">How the cleanup step should write. The default applies everywhere; app rules switch style by the window you are dictating into.</p>
+      <h2>Styles</h2><div id="styleList"></div>
+      <div class="row"><button class="btn" id="styleAdd">Add style</button></div>
+      <h2>App rules</h2><p class="sub">First match wins. The match is a pattern tested against the window class, for example <code>discord|slack</code>.</p>
+      <div id="ruleList"></div>
+      <div class="row"><button class="btn" id="ruleAdd">Add rule</button><button class="btn p" id="styleSave" style="margin-left:auto">Save styles</button></div>
+      <h2>Cleanup instructions</h2><p class="sub">The full instructions given to the cleanup model.</p>
+      <textarea id="f_polish" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn p" data-save="polish">Save instructions</button></div>
+    </section>
+    <section id="settings" hidden>
+      <h1>Settings</h1><p class="sub">Changes save as you make them.</p>
+      <h2>Mistral</h2>
+      <div class="set">
+        <label>API key<small id="keyState"></small></label>
+        <div class="tw"><input type="password" id="key" placeholder="Paste a new key" autocomplete="off"><button class="btn p" id="keySave">Save</button><button class="btn" id="keyTest">Test</button><button class="btn d" id="keyDel">Remove</button></div>
+        <label>Speech engine<small>Mistral needs no local models.</small></label>
+        <select data-k="stt_engine"><option value="mistral">Mistral Voxtral (cloud)</option><option value="qwen">Local: Qwen + Whisper check</option><option value="local">Local: Whisper on GPU</option><option value="cpu">Local: Whisper on CPU</option></select>
+        <label>Speech model</label><input type="text" data-k="stt_model">
+        <label>Cleanup model</label><input type="text" data-k="polish_model">
+        <label>Language<small>Empty lets the model detect it.</small></label><input type="text" data-k="language" style="max-width:120px">
+      </div>
+      <h2>Behavior</h2>
+      <div class="set" id="toggles"></div>
+      <h2>Output</h2>
+      <div class="set">
+        <label>How text is entered</label><select data-k="delivery"><option value="paste">Paste (fast, any length)</option><option value="type">Type key by key</option></select>
+        <label>Line breaks</label><select data-k="newlines"><option value="paragraphs">Keep paragraphs</option><option value="space">One paragraph</option></select>
+        <label>Longest recording<small>Seconds before it stops by itself.</small></label><input type="number" data-k="max_record_seconds" min="10" max="7200" style="max-width:120px">
+      </div>
+      <h2>Log</h2>
+      <div class="row"><button class="btn" id="logBtn">Show recent log</button></div>
+      <textarea id="log" readonly hidden style="margin-top:8px;min-height:220px"></textarea>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+let S = {config:{}, key:{}}, hOffset = 0, stylesDirty = false;
+// What the engine uses when config.json does not say.
+const DEFAULTS = {stt_engine:"local", stt_model:"voxtral-mini-transcribe-3", polish_model:"mistral-small-latest", language:"", delivery:"paste", newlines:"paragraphs", max_record_seconds:600};
+const TOGGLES = [["polish","Clean up with Mistral","Fix mis-hearings and punctuation after transcribing."],["fillers","Remove um and uh",""],["spoken_breaks","\"New paragraph\" makes a break",""],["sounds","Start and stop sounds",""],["pause_media","Pause music while recording",""],["restore_clipboard","Put the clipboard back after pasting",""],["history","Keep history","Off stops logging new dictations; stats stop growing."]];
+const STATUS = {idle:"Ready",recording:"Listening",processing:"Transcribing",error:"Last take failed",nokey:"No API key"};
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json","X-Cornerstone":"1"}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error:"Bad answer from the dashboard service."}));
+  if (!r.ok) throw new Error(j.error || "Request failed");
+  return j;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4000); }
+const fail = e => toast(e.message, true);
+function el(tag, attrs, ...kids) { const n = document.createElement(tag); for (const k in attrs || {}) { if (k === "text") n.textContent = attrs[k]; else if (k.startsWith("on")) n.addEventListener(k.slice(2), attrs[k]); else n.setAttribute(k, attrs[k]); } n.append(...kids); return n; }
+const num = n => Number(n || 0).toLocaleString();
+function ago(ts) { const s = Date.now()/1000 - ts; if (s < 60) return "just now"; if (s < 3600) return Math.floor(s/60) + " min ago"; if (s < 86400) return Math.floor(s/3600) + " h ago"; return new Date(ts*1000).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}); }
+
+function applyTheme(t) {
+  const r = document.documentElement.style, m = {bg:"background", bg2:"lighter_background", bg0:"dark_background", fg:"foreground", fg2:"light_foreground", mut:"dark_foreground", acc:"accent", accfg:"selection_foreground", red:"red", green:"green", blue:"blue"};
+  for (const k in m) if (t && t[m[k]]) r.setProperty("--" + k, t[m[k]]);
+  if (t && t.muted) r.setProperty("--line", t.muted + "66");
+}
+
+function record(r, withDelete) {
+  const meta = el("div", {class:"meta"}, el("span", {text:ago(r.ts)}), el("span", {text:num(r.words) + " words"}));
+  if (r.app) meta.append(el("span", {text:r.app}));
+  if (r.style) meta.append(el("span", {text:r.style}));
+  if (r.stt_ms != null) meta.append(el("span", {text:((r.stt_ms + (r.polish_ms || 0))/1000).toFixed(1) + " s"}));
+  const raw = el("div", {class:"raw", hidden:""}); raw.textContent = r.raw || "";
+  const right = el("span", {class:"r"});
+  if (r.raw && r.raw !== r.text) right.append(el("button", {class:"btn s", text:"Heard", onclick:() => raw.hidden = !raw.hidden}));
+  right.append(el("button", {class:"btn s", text:"Copy", onclick:() => navigator.clipboard.writeText(r.text).then(() => toast("Copied"), () => toast("Could not copy", true))}));
+  if (withDelete) right.append(el("button", {class:"btn s d", text:"Delete", onclick:() => api("/api/history/delete", {ts:r.ts, text:r.text}).then(() => { loadHistory(true); loadStats(); }).catch(fail)}));
+  meta.append(right);
+  return el("div", {class:"item"}, el("p", {text:r.text}), raw, meta);
+}
+
+async function loadState() {
+  try { S = await api("/api/state"); } catch (e) { $("#statusText").textContent = "Dashboard service not answering"; return; }
+  applyTheme(S.theme);
+  const st = S.status;
+  $("#dot").className = "dot " + st; $("#statusText").textContent = STATUS[st] || st;
+  $("#app").classList.toggle("rec", st === "recording");
+  $("#talk").textContent = st === "recording" ? "Stop" : "Start dictating";
+  const cloud = S.config.stt_engine === "mistral";
+  $("#keyWarn").hidden = S.key.set || !(cloud || S.config.polish !== false);
+  $("#keyWarn").textContent = cloud ? "No Mistral key saved, so nothing can be transcribed yet. Add it under Settings." : "No Mistral key saved, so text is typed as heard, without cleanup. Add a key under Settings, or turn cleanup off.";
+  $("#keyState").textContent = S.key.set ? "Saved" + (S.key.hint ? ", ends in " + S.key.hint : "") : "Not set";
+}
+function fillSettings() {
+  const c = S.config;
+  for (const n of $$("[data-k]")) if (document.activeElement !== n) n.value = c[n.dataset.k] ?? DEFAULTS[n.dataset.k] ?? "";
+  const box = $("#toggles"); box.replaceChildren();
+  for (const [k, label, help] of TOGGLES) {
+    const cb = el("input", {type:"checkbox"}); cb.checked = c[k] !== false;
+    cb.addEventListener("change", () => saveConfig({[k]: cb.checked}));
+    box.append(el("label", {text:label}, help ? el("small", {text:help}) : ""), el("div", {}, cb));
+  }
+}
+async function saveConfig(patch) { try { S.config = (await api("/api/config", patch)).config; toast("Saved"); return true; } catch (e) { fail(e); fillSettings(); return false; } }
+
+async function loadStats() {
+  let s; try { s = await api("/api/stats"); } catch (e) { return; }
+  $("#homeSub").textContent = s.total_dictations ? `${num(s.today_words)} words today across ${num(s.today_dictations)} dictations.` : "Nothing dictated yet. Hold your dictation key in any app and talk.";
+  const cards = [[num(s.total_words),"words dictated"],[num(s.week_words),"words in the last 7 days"],[s.wpm || "-","words per minute"],[s.streak_days + (s.streak_days === 1 ? " day" : " days"),"streak"],[num(s.minutes_saved) + " min","saved against typing at 40 wpm"],[num(s.total_dictations),"dictations"]];
+  $("#cards").replaceChildren(...cards.map(([b, t]) => el("div", {class:"card"}, el("b", {text:b}), el("span", {text:t}))));
+  const max = Math.max(1, ...s.days.map(d => d.words));
+  $("#chart").replaceChildren(...s.days.map(d => el("div", {class:d.words ? "" : "z", style:`height:${Math.max(2, d.words/max*100)}%`, title:`${d.date}: ${num(d.words)} words`})));
+  const amax = Math.max(1, ...s.apps.map(a => a.words));
+  $("#apps").replaceChildren(...(s.apps.length ? s.apps.map(a => el("div", {class:"bar"}, el("span", {text:a.app}), el("i", {style:`width:${Math.max(2, a.words/amax*55)}%`}), el("em", {text:num(a.words) + " words"}))) : [el("div", {class:"empty", text:"No dictations yet."})]));
+  const h = await api("/api/history?limit=5").catch(() => ({items:[]}));
+  $("#latest").replaceChildren(...(h.items.length ? h.items.map(r => record(r)) : [el("div", {class:"empty", text:"Your dictations will show up here."})]));
+}
+async function loadHistory(reset) {
+  if (reset) hOffset = 0;
+  let h; try { h = await api(`/api/history?limit=50&offset=${hOffset}&q=${encodeURIComponent($("#hq").value)}`); } catch (e) { return fail(e); }
+  const list = $("#hlist"); if (reset) list.replaceChildren();
+  list.append(...h.items.map(r => record(r, true)));
+  if (reset && !h.items.length) list.append(el("div", {class:"empty", text:$("#hq").value ? "Nothing matches." : "No dictations yet."}));
+  hOffset += h.items.length;
+  $("#hcount").textContent = num(h.total) + (h.total === 1 ? " dictation" : " dictations");
+  $("#hmore").hidden = hOffset >= h.total;
+}
+const dirty = new Set();
+async function loadFiles() { try { const f = await api("/api/files"); for (const k in f) { const t = $("#f_" + k); if (t && !dirty.has(k)) t.value = f[k]; } } catch (e) { fail(e); } }
+
+function styleRow(name, text) { return el("div", {class:"item row sr"}, el("input", {type:"text", class:"sn", value:name, placeholder:"name", style:"width:130px"}), el("input", {type:"text", class:"st", value:text, placeholder:"How to write in this style", style:"flex:1"}), el("label", {class:"meta"}, el("input", {type:"radio", name:"defstyle", ...(name && name === S.config.style ? {checked:""} : {})}), "default"), el("button", {class:"btn s d", text:"Remove", onclick:e => e.target.closest(".sr").remove()})); }
+function ruleRow(match, style) { return el("div", {class:"item row rr"}, el("input", {type:"text", class:"rm", value:match, placeholder:"window class pattern", style:"flex:1"}), el("input", {type:"text", class:"rs", value:style, placeholder:"style name", style:"width:150px"}), el("button", {class:"btn s d", text:"Remove", onclick:e => e.target.closest(".rr").remove()})); }
+function fillStyles() {
+  $("#styleList").replaceChildren(...Object.entries(S.config.styles || {}).map(([n, t]) => styleRow(n, t)));
+  $("#ruleList").replaceChildren(...(S.config.app_styles || []).map(r => ruleRow(r.match, r.style)));
+}
+async function saveStyles() {
+  const styles = {}; let def = "";
+  for (const r of $$(".sr")) { const n = r.querySelector(".sn").value.trim(); if (!n) continue; styles[n] = r.querySelector(".st").value.trim(); if (r.querySelector("input[type=radio]").checked) def = n; }
+  if (!Object.keys(styles).length) return toast("Keep at least one style.", true);
+  if (!def) def = styles[S.config.style] !== undefined ? S.config.style : Object.keys(styles)[0];
+  const rules = $$(".rr").map(r => ({match:r.querySelector(".rm").value.trim(), style:r.querySelector(".rs").value.trim()})).filter(r => r.match && r.style);
+  const unknown = rules.find(r => styles[r.style] === undefined);
+  if (unknown) return toast(`Rule "${unknown.match}" names a style that does not exist: ${unknown.style}`, true);
+  if (await saveConfig({styles, style:def, app_styles:rules})) { stylesDirty = false; fillStyles(); }
+}
+
+function show(tab) {
+  for (const s of $$("main section")) s.hidden = s.id !== tab;
+  for (const b of $$("nav [data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
+  if (tab === "home") loadStats();
+  if (tab === "history") loadHistory(true);
+  if (tab === "dictionary" || tab === "snippets" || tab === "styles") loadFiles();
+  if (tab === "styles" && !stylesDirty) fillStyles();
+  if (tab === "settings") fillSettings();
+  location.hash = tab;
+}
+for (const b of $$("nav [data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
+for (const k of ["vocabulary", "replacements", "snippets", "polish"]) $("#f_" + k).addEventListener("input", () => dirty.add(k));
+for (const b of $$("[data-save]")) b.addEventListener("click", () => { const k = b.dataset.save, text = $("#f_" + k).value; api("/api/files", {name:k, text}).then(() => { if ($("#f_" + k).value === text) dirty.delete(k); toast("Saved"); }).catch(fail); });
+for (const n of $$("[data-k]")) n.addEventListener("change", () => saveConfig({[n.dataset.k]: n.type === "number" ? parseInt(n.value, 10) : n.value}));
+// Dictation lands in whatever has focus, which after a click here is this window: aim it at the Try it box.
+$("#talk").addEventListener("click", () => { show("home"); $("#try").focus(); api("/api/action", {name:"toggle"}).then(r => { if (!r.ok) toast(r.error || "The dictation command failed.", true); loadState(); }).catch(fail); });
+$("#hq").addEventListener("input", () => { clearTimeout(loadHistory.t); loadHistory.t = setTimeout(() => loadHistory(true), 200); });
+$("#hmore").addEventListener("click", () => loadHistory(false));
+$("#hclear").addEventListener("click", () => { if (confirm("Delete the whole dictation history? This cannot be undone.")) api("/api/history/delete", {all:true}).then(() => { loadHistory(true); toast("History deleted"); }).catch(fail); });
+$("#styleAdd").addEventListener("click", () => { stylesDirty = true; $("#styleList").append(styleRow("", "")); });
+$("#ruleAdd").addEventListener("click", () => { stylesDirty = true; $("#ruleList").append(ruleRow("", S.config.style || "")); });
+for (const id of ["#styleList", "#ruleList"]) for (const ev of ["input", "change", "click"]) $(id).addEventListener(ev, () => stylesDirty = true);
+$("#styleSave").addEventListener("click", () => saveStyles().catch(fail));
+$("#keySave").addEventListener("click", () => { const k = $("#key").value.trim(); if (!k) return toast("Paste a key first.", true); api("/api/key", {key:k}).then(() => { $("#key").value = ""; toast("Key saved"); loadState(); }).catch(fail); });
+$("#keyDel").addEventListener("click", () => { if (confirm("Remove the saved Mistral key?")) api("/api/key", {key:""}).then(() => { toast("Key removed"); loadState(); }).catch(fail); });
+$("#keyTest").addEventListener("click", () => { toast("Asking Mistral..."); api("/api/key/test", {}).then(r => toast(r.message, !r.ok)).catch(fail); });
+$("#logBtn").addEventListener("click", () => api("/api/log").then(r => { const t = $("#log"); t.hidden = false; t.value = r.lines.join("\n") || "The log is empty."; t.scrollTop = t.scrollHeight; }).catch(fail));
+
+let lastStatus = "";
+async function tick() { await loadState(); if (lastStatus && lastStatus !== "idle" && S.status === "idle") { if (!$("#home").hidden) loadStats(); if (!$("#history").hidden) loadHistory(true); } lastStatus = S.status; }
+(async () => { await tick(); const t = location.hash.slice(1); show($("#" + CSS.escape(t || "home")) && t ? t : "home"); setInterval(tick, 1500); })();
+</script>
+</body>
+</html>

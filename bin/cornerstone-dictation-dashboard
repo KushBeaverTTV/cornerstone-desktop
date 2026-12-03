@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Cornerstone Dictation dashboard: a local-only web app over the dictation
+engine's own files (history, stats, dictionary, snippets, styles, settings).
+
+  cornerstone-dictation-dashboard [--port N]     serve on 127.0.0.1 (default 29340)
+
+It never records or types itself: start/stop go through the `cornerstone`
+command, and every setting lives in the files that command already reads.
+"""
+import argparse
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HOME = os.path.expanduser("~")
+CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "omarchy", "dictation-cornerstone")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "omarchy-dictation-cornerstone")
+THEME_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "omarchy", "current", "theme", "colors.toml")
+UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "dictation", "ui")
+# The installed path first: `cornerstone panic` finds running jobs by it.
+_INSTALLED = os.path.join(HOME, ".local", "bin", "omarchy-dictation-cornerstone")
+ENGINE = os.environ.get("CORNERSTONE_ENGINE_CMD") or (
+    _INSTALLED if os.path.exists(_INSTALLED) else os.path.join(os.path.dirname(os.path.realpath(__file__)), "omarchy-dictation-cornerstone"))
+API = os.environ.get("CORNERSTONE_MISTRAL_API", "https://api.mistral.ai/v1")
+DEFAULT_PORT = 29340
+TYPING_WPM = 40
+
+# Text files the dashboard may edit, by the name the UI uses.
+FILES = {
+    "vocabulary": "vocabulary.txt",
+    "replacements": "replacements.txt",
+    "snippets": "snippets.txt",
+    "polish": "polish-system.txt",
+}
+# config.json keys the dashboard may write, with the check each value must pass.
+ENGINES = ("mistral", "qwen", "local", "cpu")
+CONFIG_KEYS = {
+    "stt_engine": lambda v: v in ENGINES,
+    "stt_model": lambda v: isinstance(v, str) and 0 < len(v) < 100,
+    "polish_model": lambda v: isinstance(v, str) and 0 < len(v) < 100,
+    "language": lambda v: isinstance(v, str) and len(v) < 12,
+    "style": lambda v: isinstance(v, str) and 0 < len(v) < 40,
+    "styles": lambda v: isinstance(v, dict) and v and all(isinstance(k, str) and isinstance(x, str) for k, x in v.items()),
+    "app_styles": lambda v: isinstance(v, list) and all(
+        isinstance(r, dict) and isinstance(r.get("match"), str) and isinstance(r.get("style"), str) and _regex_ok(r["match"]) for r in v),
+    "delivery": lambda v: v in ("paste", "type"),
+    "newlines": lambda v: v in ("paragraphs", "space"),
+    "max_record_seconds": lambda v: isinstance(v, int) and not isinstance(v, bool) and 10 <= v <= 7200,
+    "history_max": lambda v: isinstance(v, int) and not isinstance(v, bool) and 10 <= v <= 100000,
+}
+for _k in ("polish", "sounds", "fillers", "spoken_breaks", "pause_media", "restore_clipboard", "history"):
+    CONFIG_KEYS[_k] = lambda v: isinstance(v, bool)
+ACTIONS = {"toggle", "start", "stop", "cancel", "retry", "copy-last"}
+
+
+def _regex_ok(pattern):
+    try:
+        re.compile(pattern)
+        return True
+    except re.error:
+        return False
+
+
+def peer_uid(client_port, server_port):
+    """Uid owning the loopback socket that connected from client_port: None where the
+    kernel table cannot be read at all (not Linux), -1 when the connection is not in it."""
+    try:
+        with open("/proc/net/tcp") as f:
+            rows = f.read().splitlines()[1:]
+    except OSError:
+        return None
+    local, remote = "0100007F:%04X" % client_port, "0100007F:%04X" % server_port
+    for row in rows:
+        p = row.split()
+        if len(p) > 7 and p[1] == local and p[2] == remote:
+            return int(p[7])
+    return -1
+
+
+def read_text(path, default=""):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def write_text(path, text, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def load_config():
+    try:
+        cfg = json.loads(read_text(os.path.join(CONF_DIR, "config.json"), "{}"))
+        return cfg if isinstance(cfg, dict) else {}
+    except ValueError:
+        return {}
+
+
+def api_key():
+    return "".join(read_text(os.path.join(CONF_DIR, "api_key")).split()) or os.environ.get("MISTRAL_API_KEY", "")
+
+
+def theme():
+    """Colors of the current Omarchy theme as {name: "#rrggbb"}; {} when there is none."""
+    colors = {}
+    for line in read_text(THEME_FILE).splitlines():
+        m = re.match(r'\s*([a-z_]+)\s*=\s*"([^"]*)"', line)
+        if m and (re.fullmatch(r"#[0-9a-fA-F]{6}", m.group(2)) or m.group(1) == "mode"):
+            colors[m.group(1)] = m.group(2)
+    return colors
+
+
+def status():
+    pid = read_text(os.path.join(STATE_DIR, "record.pid")).strip()
+    if pid.isdigit() and os.path.exists(f"/proc/{pid}"):
+        return "recording"
+    path = os.path.join(STATE_DIR, "status")
+    s = read_text(path).strip()
+    if s == "recording":  # the recorder is gone without the engine noticing
+        return "error"
+    if s == "processing":
+        try:
+            if time.time() - os.path.getmtime(path) > 300:
+                return "idle"
+        except OSError:
+            return "idle"
+    return s if s in ("idle", "recording", "processing", "error", "nokey") else "idle"
+
+
+def history():
+    """All dictations, oldest first. Lines that are not valid records are skipped."""
+    out = []
+    for line in read_text(os.path.join(STATE_DIR, "history.jsonl")).split("\n"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and isinstance(r.get("ts"), (int, float)) and isinstance(r.get("text"), str):
+            out.append(r)
+    return out
+
+
+def stats(records, now=None):
+    today = (dt.datetime.fromtimestamp(now) if now else dt.datetime.now()).date()
+    days = {}
+    apps = {}
+    styles = {}
+    words = audio = 0
+    for r in records:
+        w = int(r.get("words") or 0)
+        a = float(r.get("audio_s") or 0)
+        d = dt.datetime.fromtimestamp(r["ts"]).date()
+        day = days.setdefault(d, {"words": 0, "count": 0})
+        day["words"] += w
+        day["count"] += 1
+        words += w
+        audio += a
+        app = r.get("app") or "unknown"
+        apps[app] = apps.get(app, 0) + w
+        style = r.get("style") or "natural"
+        styles[style] = styles.get(style, 0) + 1
+    streak = 0
+    d = today if today in days else today - dt.timedelta(days=1)
+    while d in days:
+        streak += 1
+        d -= dt.timedelta(days=1)
+    week = sum(v["words"] for k, v in days.items() if (today - k).days < 7)
+    series = []
+    for i in range(29, -1, -1):
+        d = today - dt.timedelta(days=i)
+        series.append({"date": d.isoformat(), "words": days.get(d, {}).get("words", 0)})
+    return {
+        "total_words": words,
+        "total_dictations": len(records),
+        "today_words": days.get(today, {}).get("words", 0),
+        "today_dictations": days.get(today, {}).get("count", 0),
+        "week_words": week,
+        "streak_days": streak,
+        "wpm": round(words / (audio / 60)) if audio >= 1 else 0,
+        "audio_minutes": round(audio / 60, 1),
+        "minutes_saved": max(0, round(words / TYPING_WPM - audio / 60)),
+        "days": series,
+        "apps": sorted(({"app": k, "words": v} for k, v in apps.items()), key=lambda x: -x["words"])[:8],
+        "styles": styles,
+    }
+
+
+def test_key(key):
+    """Ask Mistral whether the key works. -> (ok, message)"""
+    if not key:
+        return False, "No key saved."
+    req = urllib.request.Request(API + "/models", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            models = [m.get("id", "") for m in json.load(resp).get("data", [])]
+    except urllib.error.HTTPError as e:
+        return False, "Mistral rejected the key." if e.code in (401, 403) else f"Mistral answered with error {e.code}."
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return False, f"Could not reach Mistral: {getattr(e, 'reason', e)}"
+    voxtral = sorted(m for m in models if "voxtral" in m)
+    return True, f"Key works. {len(models)} models available" + (f", speech: {', '.join(voxtral[:4])}." if voxtral else ", but no Voxtral speech model on this plan.")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CornerstoneDictation/1"
+
+    def log_message(self, *args):
+        pass
+
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def local_only(self):
+        # Refuse other sites reaching this through the browser (DNS rebinding,
+        # cross-site requests): the Host must be this machine, and so must any Origin.
+        port = self.server.server_address[1]
+        # Loopback is shared by every account on the machine: only this user's programs may connect.
+        if peer_uid(self.client_address[1], port) not in (os.getuid(), None):
+            self.send_json({"error": "forbidden"}, 403)
+            return False
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") not in allowed or (origin and urlparse(origin).netloc not in allowed):
+            self.send_json({"error": "forbidden"}, 403)
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.local_only():
+            return
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if url.path in ("/", "/dictation"):
+            try:
+                with open(os.path.join(UI_DIR, "index.html"), "rb") as f:
+                    body = f.read()
+            except OSError:
+                return self.send_json({"error": "dashboard files missing"}, 500)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        elif url.path == "/api/state":
+            key = api_key()
+            self.send_json({
+                "status": status(),
+                "config": load_config(),
+                "key": {"set": bool(key), "hint": key[-4:] if len(key) >= 12 else ""},
+                "theme": theme(),
+                "last_text": read_text(os.path.join(STATE_DIR, "last_text")).strip(),
+                "engine_installed": os.path.exists(ENGINE),
+            })
+        elif url.path == "/api/stats":
+            self.send_json(stats(history()))
+        elif url.path == "/api/history":
+            needle = (q.get("q", [""])[0]).lower()
+            try:
+                limit = max(1, min(500, int(q.get("limit", ["100"])[0])))
+                offset = max(0, int(q.get("offset", ["0"])[0]))
+            except ValueError:
+                return self.send_json({"error": "bad paging"}, 400)
+            rows = [r for r in reversed(history()) if not needle or needle in r["text"].lower() or needle in (r.get("app") or "").lower()]
+            self.send_json({"total": len(rows), "items": rows[offset:offset + limit]})
+        elif url.path == "/api/files":
+            self.send_json({name: read_text(os.path.join(CONF_DIR, fn)) for name, fn in FILES.items()})
+        elif url.path == "/api/log":
+            self.send_json({"lines": read_text(os.path.join(STATE_DIR, "last.log")).splitlines()[-200:]})
+        else:
+            self.send_json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        if not self.local_only():
+            return
+        # A custom header cannot be sent cross-site without a preflight, which this server never grants.
+        if self.headers.get("X-Cornerstone") != "1":
+            return self.send_json({"error": "forbidden"}, 403)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}") if 0 <= length <= 2_000_000 else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return self.send_json({"error": "bad request"}, 400)
+        path = urlparse(self.path).path
+
+        if path == "/api/config":
+            cfg = load_config()
+            for k, v in body.items():
+                if k not in CONFIG_KEYS or not CONFIG_KEYS[k](v):
+                    return self.send_json({"error": f"Not a valid value for {k}."}, 400)
+                cfg[k] = v
+            if cfg.get("style") not in (cfg.get("styles") or {}):
+                return self.send_json({"error": "The default style has to be one of the styles."}, 400)
+            write_text(os.path.join(CONF_DIR, "config.json"), json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+            self.send_json({"ok": True, "config": cfg})
+        elif path == "/api/files":
+            name, text = body.get("name"), body.get("text")
+            if name not in FILES or not isinstance(text, str):
+                return self.send_json({"error": "bad request"}, 400)
+            write_text(os.path.join(CONF_DIR, FILES[name]), text if text.endswith("\n") or not text else text + "\n")
+            self.send_json({"ok": True})
+        elif path == "/api/key":
+            key = body.get("key")
+            if not isinstance(key, str) or len(key) > 400 or re.search(r"\s", key.strip()):
+                return self.send_json({"error": "That does not look like an API key."}, 400)
+            target = os.path.join(CONF_DIR, "api_key")
+            if key.strip():
+                write_text(target, key.strip() + "\n")
+            elif os.path.exists(target):
+                os.remove(target)
+            self.send_json({"ok": True})
+        elif path == "/api/key/test":
+            ok, message = test_key(api_key())
+            self.send_json({"ok": ok, "message": message})
+        elif path == "/api/action":
+            name = body.get("name")
+            if name not in ACTIONS:
+                return self.send_json({"error": "unknown action"}, 400)
+            try:
+                r = subprocess.run([ENGINE, name], capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return self.send_json({"error": f"Could not run the dictation command: {e}"}, 500)
+            self.send_json({"ok": r.returncode == 0, "status": status(), "error": r.stderr.strip()[-300:] if r.returncode else ""})
+        elif path == "/api/history/delete":
+            target = os.path.join(STATE_DIR, "history.jsonl")
+            os.makedirs(STATE_DIR, exist_ok=True)
+            # Same lock the engine takes to append, so a take finishing now is not lost.
+            with open(os.path.join(STATE_DIR, "history.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.delete_history(body, target)
+        else:
+            self.send_json({"error": "not found"}, 404)
+
+    def delete_history(self, body, target):
+        if body.get("all") is True:
+            keep = []
+        elif isinstance(body.get("ts"), (int, float)) and isinstance(body.get("text"), str):
+            keep, dropped = [], False
+            for r in history():
+                if not dropped and r["ts"] == body["ts"] and r["text"] == body["text"]:
+                    dropped = True
+                else:
+                    keep.append(r)
+        else:
+            return self.send_json({"error": "bad request"}, 400)
+        write_text(target, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        self.send_json({"ok": True})
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, default=int(load_config().get("dashboard_port") or DEFAULT_PORT))
+    args = ap.parse_args()
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as e:
+        sys.exit(f"cornerstone-dictation-dashboard: cannot listen on 127.0.0.1:{args.port}: {e}")
+    print(f"Cornerstone Dictation dashboard on http://127.0.0.1:{args.port}/dictation", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

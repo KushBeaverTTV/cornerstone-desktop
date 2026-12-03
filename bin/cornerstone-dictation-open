@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Open the Cornerstone Dictation dashboard, or bring its one window to this workspace.
+port=$(jq -r '.dashboard_port // 29340' "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/dictation-cornerstone/config.json" 2>/dev/null)
+port=${port:-29340}
+systemctl --user start cornerstone-dictation-dashboard.service 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$port/dictation" 2>/dev/null && break
+  sleep 0.2
+done
+exec app-summon '^(brave|chrome|chromium|vivaldi|msedge)-127\.0\.0\.1__dictation-Default$' webapp-chrome "http://127.0.0.1:$port/dictation"

@@ -5,7 +5,8 @@
 #
 #   omarchy-dictation-cornerstone start | stop | toggle
 #   omarchy-dictation-cornerstone polish-on | polish-off
-#   omarchy-dictation-cornerstone style natural|chat|email|code
+#   omarchy-dictation-cornerstone style NAME       any style in config .styles
+#   omarchy-dictation-cornerstone dashboard        open the dashboard window
 #   omarchy-dictation-cornerstone engine local|mistral
 #   omarchy-dictation-cornerstone config            print config.json
 #   omarchy-dictation-cornerstone transcribe-file F transcribe + polish a WAV, print it, type nothing
@@ -13,8 +14,9 @@
 # Pipeline: pw-record (16 kHz mono WAV) -> local STT service (127.0.0.1:29333)
 # [fallback: Mistral /v1/audio/transcriptions] -> optional /v1/chat/completions
 # polish -> wtype (wl-copy fallback).
-# Files: ~/.config/omarchy/dictation-cornerstone/{api_key,config.json,vocabulary.txt,polish-system.txt}
-#        ~/.local/state/omarchy-dictation-cornerstone/{status,last_text,last_raw,last.log,record.pid}
+# Files: ~/.config/omarchy/dictation-cornerstone/{api_key,config.json,vocabulary.txt,polish-system.txt,
+#          replacements.txt,snippets.txt}
+#        ~/.local/state/omarchy-dictation-cornerstone/{status,last_text,last_raw,last.log,record.pid,history.jsonl}
 set -u
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/dictation-cornerstone"
@@ -23,7 +25,7 @@ CONFIG="$CONF_DIR/config.json"
 KEY_FILE="$CONF_DIR/api_key"
 PID_FILE="$STATE_DIR/record.pid"
 WAV="$STATE_DIR/recording.wav"
-API="https://api.mistral.ai/v1"
+API="${CORNERSTONE_MISTRAL_API:-https://api.mistral.ai/v1}"
 mkdir -p "$STATE_DIR"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$STATE_DIR/last.log"; }
@@ -192,7 +194,9 @@ transcribe_mistral() {
 transcribe() {
   local engine
   engine=$(cfg '.stt_engine // "local"')
-  if [[ $engine == mistral ]]; then
+  # Without a key (Jarvis on a machine set up for local speech only) fall
+  # through to the local services instead of failing.
+  if [[ $engine == mistral && -n $(api_key) ]]; then
     transcribe_mistral "$1"
     return
   fi
@@ -258,8 +262,10 @@ polish() {
   local raw=$1 alt=${2:-} key model style style_line system payload resp out
   [[ $(cfg '(.polish | if . == null then true else . end)') == true ]] || { printf '%s' "$raw"; return; }
   key=$(api_key)
+  # No key: nothing leaves the machine.
+  [[ -n $key ]] || { printf '%s' "$raw"; return; }
   model=$(cfg '.polish_model // "mistral-small-latest"')
-  style=$(cfg '.style // "natural"')
+  style=${DICT_STYLE:-$(cfg '.style // "natural"')}
   style_line=$(jq -r --arg s "$style" '.styles[$s] // empty' "$CONFIG" 2>/dev/null)
   system=$(cat "$CONF_DIR/polish-system.txt" 2>/dev/null)
   [[ -s $CONF_DIR/vocabulary.txt ]] && system+=$'\n\n## Vocabulary list\n'"$(cat "$CONF_DIR/vocabulary.txt")"
@@ -331,6 +337,67 @@ spoken_breaks() {
       ($p =~ m{[.!?]} ? $p : ($p eq "" ? "" : ".")) . ($p eq "" ? "" : "\n\n") . (defined $n ? uc $n : "")/gie;
     $t =~ s/\s+$//;
     print $t'
+}
+
+# active_class -> window class of the focused window ("" when unknown).
+active_class() { hyprctl activewindow -j 2>/dev/null | jq -r '.class // empty' 2>/dev/null; }
+
+# style_for CLASS -> style name for this take: the first config .app_styles
+# rule ({"match": regex, "style": name}) whose regex matches the window class
+# and names an existing style, else config .style.
+style_for() {
+  jq -r --arg c "$1" '. as $r
+    | (if $c == "" then null else first((.app_styles // [])[]
+        | select((.match // "") != "" and (.style // "") as $s | $r.styles[$s] != null)
+        | select(.match as $m | try ($c | test($m; "i")) catch false) | .style) end)
+    // .style // "natural"' "$CONFIG" 2>/dev/null || echo natural
+}
+
+# snippets TEXT -> text with spoken shortcuts expanded. snippets.txt holds
+# "what you say => what gets typed" per line (\n in the right side is a line
+# break). Whole phrases only, any case; a dictation that is nothing but the
+# phrase becomes exactly the snippet.
+snippets() {
+  printf '%s' "$1" | perl -CSD -Mutf8 -e '
+    my %m;
+    if (open my $f, "<:utf8", $ARGV[0]) {
+      while (<$f>) {
+        next if /^\s*(#|$)/; chomp;
+        my ($a, $b) = split /\s*=>\s*/, $_, 2;
+        next unless defined $b;
+        s/^\s+|\s+$//g for $a, $b;
+        $b =~ s/\\n/\n/g;
+        $m{lc $a} = $b if length($a) >= 2;
+      }
+    }
+    local $/; my $t = <STDIN>; $t = "" unless defined $t;
+    if (%m) {
+      (my $bare = lc $t) =~ s/^\s+|[\s.!?,]+$//g;
+      if (exists $m{$bare}) { print $m{$bare}; exit }
+      my $alt = join "|", map { quotemeta } sort { length($b) <=> length($a) } keys %m;
+      $t =~ s/(?<!\w)($alt)(?!\w)/$m{lc $1}/gi;
+    }
+    print $t' "$CONF_DIR/snippets.txt"
+}
+
+# record_history RAW TEXT STT_MS POLISH_MS WAV — one JSON line per dictation
+# for the dashboard (config .history, default true; newest .history_max kept).
+record_history() {
+  [[ $(cfg '(.history | if . == null then true else . end)') == true ]] || return 0
+  local f="$STATE_DIR/history.jsonl" max bytes
+  bytes=$(stat -c %s "$5" 2>/dev/null || echo 0)
+  # Same lock the dashboard takes to delete entries.
+  exec 8>"$STATE_DIR/history.lock"; flock 8
+  jq -nc --arg raw "$1" --arg text "$2" --argjson stt "$3" --argjson polish "$4" --argjson bytes "$bytes" \
+    --arg app "${DICT_APP:-}" --arg style "${DICT_STYLE:-$(cfg '.style // "natural"')}" \
+    --arg engine "$(cfg '.stt_engine // "local"')" --argjson ts "$(date +%s)" \
+    '{ts:$ts, text:$text, raw:$raw, words:($text | [scan("\\S+")] | length),
+      audio_s:(([$bytes - 44, 0] | max) / 32000 | . * 10 | round / 10),
+      stt_ms:$stt, polish_ms:$polish, engine:$engine, app:$app, style:$style}' >>"$f" 2>/dev/null || { exec 8>&-; return 0; }
+  max=$(cfg '.history_max // 2000')
+  if (( $(wc -l <"$f") > max + 200 )); then tail -n "$max" "$f" >"$f.tmp" && mv -f "$f.tmp" "$f"; fi
+  chmod 600 "$f" 2>/dev/null
+  exec 8>&-
 }
 
 # shape_text TEXT -> text ready to deliver. config .newlines:
@@ -414,8 +481,7 @@ type_text() {
 
 # deliver TEXT — one dictation = one message, never an Enter keypress.
 deliver() {
-  local text
-  text=$(shape_text "$1")
+  local text=$1
   if [[ $(cfg '.delivery // "paste"') == type ]]; then
     command -v wtype >/dev/null && type_text "$text" && return 0
   else
@@ -461,7 +527,9 @@ process() {
   text=$(spoken_breaks "$(fix_text "$text")")
   # Straight quotes always: curly ones break shells, code and search.
   text=$(shape_text "$text" | sed -e "s/[‘’]/'/g" -e 's/[“”]/"/g')
+  text=$(snippets "$text")
   printf '%s\n' "$text" >"$STATE_DIR/last_text"
+  [[ ${2:-type} == type ]] && record_history "$raw" "$text" "$((t1 - t0))" "$((t2 - t1))" "$wav"
   log "ok: $(wc -w <<<"$text") words (stt $((t1 - t0)) ms, polish $((t2 - t1)) ms)"
   if [[ ${2:-type} == type ]]; then
     # Serialize output so overlapping runs never interleave.
@@ -519,6 +587,9 @@ start() {
   # local engine records with no key (polish falls back to raw without one).
   if [[ $(cfg '.stt_engine // "local"') == mistral && -z $(api_key) ]]; then set_status nokey; log "no API key"; notify "Cornerstone" "No API key set"; return 1; fi
   is_recording && return 0
+  if ! command -v pw-record >/dev/null; then
+    set_status error; log "pw-record is not installed, cannot record"; notify "Cornerstone" "pw-record is not installed"; return 1
+  fi
   rm -f "$WAV"
   # Pin the capture device when configured (config .mic_target = PipeWire
   # node name); empty means the system default source.
@@ -603,6 +674,9 @@ stop() {
   # it while it's still transcribing.
   local job="$STATE_DIR/job-$(date +%s%N).wav"
   mv -f "$WAV" "$job"
+  # The window you were talking to decides the style and is logged with the take.
+  DICT_APP=$(active_class); DICT_STYLE=$(style_for "$DICT_APP")
+  export DICT_APP DICT_STYLE
   # Return to the keybind at once; transcription finishes in the background.
   ( process "$job" type; rm -f "$job" ) >/dev/null 2>&1 &
   disown
@@ -633,8 +707,9 @@ case "${1:-}" in
     [[ ${2:-} =~ ^(qwen|local|cpu|mistral)$ ]] || { echo "engine: qwen|local|cpu|mistral" >&2; exit 1; }
     set_cfg --arg s "$2" '.stt_engine = $s' ;;
   style)
-    [[ ${2:-} =~ ^(natural|chat|email|code)$ ]] || { echo "style: natural|chat|email|code" >&2; exit 1; }
+    jq -e --arg s "${2:-}" '.styles[$s] != null' "$CONFIG" >/dev/null 2>&1 || { echo "style: $(jq -r '.styles | keys | join("|")' "$CONFIG" 2>/dev/null)" >&2; exit 1; }
     set_cfg --arg s "$2" '.style = $s' ;;
+  dashboard) exec cornerstone-dictation-open ;;
   newlines)
     [[ ${2:-} =~ ^(paragraphs|space)$ ]] || { echo "newlines: paragraphs|space" >&2; exit 1; }
     set_cfg --arg s "$2" '.newlines = $s' ;;
@@ -653,5 +728,5 @@ case "${1:-}" in
   transcribe-file)
     [[ -f ${2:-} ]] || { echo "usage: $0 transcribe-file FILE.wav" >&2; exit 1; }
     process "$2" print ;;
-  *) echo "Usage: $0 start|stop|toggle|cancel|gpu|media-pause <on|off>|fillers <on|off>|spoken-breaks <on|off>|retry [print]|copy-last|polish-on|polish-off|style <name>|engine <qwen|local|cpu|mistral>|delivery <paste|type>|newlines <paragraphs|space>|config|transcribe-file <wav>" >&2; exit 1 ;;
+  *) echo "Usage: $0 start|stop|toggle|cancel|gpu|media-pause <on|off>|fillers <on|off>|spoken-breaks <on|off>|retry [print]|copy-last|dashboard|polish-on|polish-off|style <name>|engine <qwen|local|cpu|mistral>|delivery <paste|type>|newlines <paragraphs|space>|config|transcribe-file <wav>" >&2; exit 1 ;;
 esac
