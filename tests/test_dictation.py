@@ -218,6 +218,27 @@ class DashboardTests(Base):
         self.assertEqual(cm.exception.code, 403)
         self.assertTrue(self.dash.load_config()["polish"])
 
+    def test_other_accounts_are_refused(self):
+        self.assertEqual(self.call("/api/state")[0], 200)
+        real = self.dash.peer_uid
+        self.dash.peer_uid = lambda *a: os.getuid() + 1
+        self.addCleanup(setattr, self.dash, "peer_uid", real)
+        self.assertEqual(self.call("/api/state")[0], 403)
+        self.assertEqual(self.call("/api/history/delete", {"all": True})[0], 403)
+
+    @unittest.skipUnless(os.path.exists("/proc/net/tcp"), "needs /proc/net/tcp")
+    def test_peer_uid_reads_the_connecting_account(self):
+        import socket
+        with socket.create_connection(self.srv.server_address) as c:
+            self.assertEqual(self.dash.peer_uid(c.getsockname()[1], self.srv.server_address[1]), os.getuid())
+
+    def test_unicode_line_separator_keeps_the_record(self):
+        with open(os.path.join(self.state, "history.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": 1, "text": "one\u2028two"}, ensure_ascii=False) + "\n" + json.dumps({"ts": 2, "text": "b"}) + "\n")
+        self.assertEqual(self.call("/api/history")[1]["total"], 2)
+        self.call("/api/history/delete", {"ts": 2, "text": "b"})
+        self.assertEqual([r["text"] for r in self.call("/api/history")[1]["items"]], ["one\u2028two"])
+
     def test_config_changes_are_checked(self):
         self.assertEqual(self.call("/api/config", {"polish": False, "stt_engine": "mistral"})[0], 200)
         self.assertFalse(self.dash.load_config()["polish"])
