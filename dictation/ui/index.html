@@ -84,6 +84,8 @@ textarea{width:100%;min-height:300px;font:13px/1.5 ui-monospace,"JetBrains Mono"
       <h1>Home</h1><p class="sub" id="homeSub"></p>
       <div class="warn" id="keyWarn" hidden>No Mistral key saved, so nothing can be transcribed yet. Add it under Settings.</div>
       <div class="grid" id="cards"></div>
+      <h2>Try it</h2>
+      <textarea id="try" style="min-height:70px;font:inherit" placeholder="Click here, hold your dictation key and talk. The button on the left dictates into this box too."></textarea>
       <h2>Words per day, last 30 days</h2>
       <div class="card"><div class="chart" id="chart"></div></div>
       <h2>Where you dictate</h2>
@@ -212,7 +214,7 @@ async function saveConfig(patch) { try { S.config = (await api("/api/config", pa
 
 async function loadStats() {
   let s; try { s = await api("/api/stats"); } catch (e) { return; }
-  $("#homeSub").textContent = s.total_dictations ? `${num(s.today_words)} words today across ${num(s.today_dictations)} dictations.` : "Nothing dictated yet. Hold your dictation key, or use the button on the left.";
+  $("#homeSub").textContent = s.total_dictations ? `${num(s.today_words)} words today across ${num(s.today_dictations)} dictations.` : "Nothing dictated yet. Hold your dictation key in any app and talk.";
   const cards = [[num(s.total_words),"words dictated"],[num(s.week_words),"words in the last 7 days"],[s.wpm || "-","words per minute"],[s.streak_days + (s.streak_days === 1 ? " day" : " days"),"streak"],[num(s.minutes_saved) + " min","saved against typing at 40 wpm"],[num(s.total_dictations),"dictations"]];
   $("#cards").replaceChildren(...cards.map(([b, t]) => el("div", {class:"card"}, el("b", {text:b}), el("span", {text:t}))));
   const max = Math.max(1, ...s.days.map(d => d.words));
@@ -232,7 +234,8 @@ async function loadHistory(reset) {
   $("#hcount").textContent = num(h.total) + (h.total === 1 ? " dictation" : " dictations");
   $("#hmore").hidden = hOffset >= h.total;
 }
-async function loadFiles() { try { const f = await api("/api/files"); for (const k in f) { const t = $("#f_" + k); if (t) t.value = f[k]; } } catch (e) { fail(e); } }
+const dirty = new Set();
+async function loadFiles() { try { const f = await api("/api/files"); for (const k in f) { const t = $("#f_" + k); if (t && !dirty.has(k)) t.value = f[k]; } } catch (e) { fail(e); } }
 
 function styleRow(name, text) { return el("div", {class:"item row sr"}, el("input", {type:"text", class:"sn", value:name, placeholder:"name", style:"width:130px"}), el("input", {type:"text", class:"st", value:text, placeholder:"How to write in this style", style:"flex:1"}), el("label", {class:"meta"}, el("input", {type:"radio", name:"defstyle", ...(name && name === S.config.style ? {checked:""} : {})}), "default"), el("button", {class:"btn s d", text:"Remove", onclick:e => e.target.closest(".sr").remove()})); }
 function ruleRow(match, style) { return el("div", {class:"item row rr"}, el("input", {type:"text", class:"rm", value:match, placeholder:"window class pattern", style:"flex:1"}), el("input", {type:"text", class:"rs", value:style, placeholder:"style name", style:"width:150px"}), el("button", {class:"btn s d", text:"Remove", onclick:e => e.target.closest(".rr").remove()})); }
@@ -262,9 +265,11 @@ function show(tab) {
   location.hash = tab;
 }
 for (const b of $$("nav [data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
-for (const b of $$("[data-save]")) b.addEventListener("click", () => api("/api/files", {name:b.dataset.save, text:$("#f_" + b.dataset.save).value}).then(() => toast("Saved")).catch(fail));
+for (const k of ["vocabulary", "replacements", "snippets", "polish"]) $("#f_" + k).addEventListener("input", () => dirty.add(k));
+for (const b of $$("[data-save]")) b.addEventListener("click", () => { const k = b.dataset.save, text = $("#f_" + k).value; api("/api/files", {name:k, text}).then(() => { if ($("#f_" + k).value === text) dirty.delete(k); toast("Saved"); }).catch(fail); });
 for (const n of $$("[data-k]")) n.addEventListener("change", () => saveConfig({[n.dataset.k]: n.type === "number" ? parseInt(n.value, 10) : n.value}));
-$("#talk").addEventListener("click", () => api("/api/action", {name:"toggle"}).then(r => { if (!r.ok) toast(r.error || "The dictation command failed.", true); loadState(); }).catch(fail));
+// Dictation lands in whatever has focus, which after a click here is this window: aim it at the Try it box.
+$("#talk").addEventListener("click", () => { show("home"); $("#try").focus(); api("/api/action", {name:"toggle"}).then(r => { if (!r.ok) toast(r.error || "The dictation command failed.", true); loadState(); }).catch(fail); });
 $("#hq").addEventListener("input", () => { clearTimeout(loadHistory.t); loadHistory.t = setTimeout(() => loadHistory(true), 200); });
 $("#hmore").addEventListener("click", () => loadHistory(false));
 $("#hclear").addEventListener("click", () => { if (confirm("Delete the whole dictation history? This cannot be undone.")) api("/api/history/delete", {all:true}).then(() => { loadHistory(true); toast("History deleted"); }).catch(fail); });
