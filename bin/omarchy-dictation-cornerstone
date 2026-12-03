@@ -587,6 +587,9 @@ start() {
   # local engine records with no key (polish falls back to raw without one).
   if [[ $(cfg '.stt_engine // "local"') == mistral && -z $(api_key) ]]; then set_status nokey; log "no API key"; notify "Cornerstone" "No API key set"; return 1; fi
   is_recording && return 0
+  if ! command -v pw-record >/dev/null; then
+    set_status error; log "pw-record is not installed, cannot record"; notify "Cornerstone" "pw-record is not installed"; return 1
+  fi
   rm -f "$WAV"
   # Pin the capture device when configured (config .mic_target = PipeWire
   # node name); empty means the system default source.

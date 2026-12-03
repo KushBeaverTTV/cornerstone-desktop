@@ -132,6 +132,8 @@ def status():
         return "recording"
     path = os.path.join(STATE_DIR, "status")
     s = read_text(path).strip()
+    if s == "recording":  # the recorder is gone without the engine noticing
+        return "error"
     if s == "processing":
         try:
             if time.time() - os.path.getmtime(path) > 300:
