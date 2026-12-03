@@ -262,6 +262,8 @@ polish() {
   local raw=$1 alt=${2:-} key model style style_line system payload resp out
   [[ $(cfg '(.polish | if . == null then true else . end)') == true ]] || { printf '%s' "$raw"; return; }
   key=$(api_key)
+  # No key: nothing leaves the machine.
+  [[ -n $key ]] || { printf '%s' "$raw"; return; }
   model=$(cfg '.polish_model // "mistral-small-latest"')
   style=${DICT_STYLE:-$(cfg '.style // "natural"')}
   style_line=$(jq -r --arg s "$style" '.styles[$s] // empty' "$CONFIG" 2>/dev/null)
