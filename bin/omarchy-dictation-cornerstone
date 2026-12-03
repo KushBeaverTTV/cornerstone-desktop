@@ -194,7 +194,9 @@ transcribe_mistral() {
 transcribe() {
   local engine
   engine=$(cfg '.stt_engine // "local"')
-  if [[ $engine == mistral ]]; then
+  # Without a key (Jarvis on a machine set up for local speech only) fall
+  # through to the local services instead of failing.
+  if [[ $engine == mistral && -n $(api_key) ]]; then
     transcribe_mistral "$1"
     return
   fi
