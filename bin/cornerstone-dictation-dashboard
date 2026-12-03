@@ -71,6 +71,21 @@ def _regex_ok(pattern):
         return False
 
 
+def peer_uid(client_port, server_port):
+    """Uid owning the loopback socket that connected from client_port; None when it cannot be told."""
+    try:
+        with open("/proc/net/tcp") as f:
+            rows = f.read().splitlines()[1:]
+    except OSError:
+        return None
+    local, remote = "0100007F:%04X" % client_port, "0100007F:%04X" % server_port
+    for row in rows:
+        p = row.split()
+        if len(p) > 7 and p[1] == local and p[2] == remote:
+            return int(p[7])
+    return None
+
+
 def read_text(path, default=""):
     try:
         with open(path, encoding="utf-8") as f:
@@ -218,6 +233,10 @@ class Handler(BaseHTTPRequestHandler):
         # Refuse other sites reaching this through the browser (DNS rebinding,
         # cross-site requests): the Host must be this machine, and so must any Origin.
         port = self.server.server_address[1]
+        # Loopback is shared by every account on the machine: only this user's programs may connect.
+        if peer_uid(self.client_address[1], port) not in (os.getuid(), None):
+            self.send_json({"error": "forbidden"}, 403)
+            return False
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
         if self.headers.get("Host") not in allowed or (origin and urlparse(origin).netloc not in allowed):
