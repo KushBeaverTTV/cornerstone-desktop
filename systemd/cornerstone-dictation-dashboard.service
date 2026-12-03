@@ -1,0 +1,12 @@
+[Unit]
+Description=Cornerstone Dictation dashboard (local web app on 127.0.0.1)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/cornerstone-dictation-dashboard
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

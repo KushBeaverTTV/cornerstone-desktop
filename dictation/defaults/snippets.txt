@@ -1,0 +1,3 @@
+# Spoken shortcuts.
+# One per line:   what you say => what gets typed
+# Use \n for a line break. Whole phrases only, any capitalisation.

@@ -1,0 +1,31 @@
+{
+  "stt_model": "voxtral-mini-transcribe-3",
+  "language": "en",
+  "polish": true,
+  "polish_model": "mistral-small-latest",
+  "style": "natural",
+  "styles": {
+    "natural": "Keep the speaker's natural voice. Light cleanup only.",
+    "chat": "Casual messaging — contractions OK, short and punchy.",
+    "email": "Readable email — clear sentences, still sound like the speaker.",
+    "code": "Dev dictation — preserve identifiers, commands, paths, and casing exactly."
+  },
+  "stt_engine": "mistral",
+  "stt_local_url": "http://127.0.0.1:29333/transcribe",
+  "stt_gpu_url": "http://127.0.0.1:29334/inference",
+  "sounds": true,
+  "app_styles": [
+    {
+      "match": "discord|slack|telegram|signal|whatsapp",
+      "style": "chat"
+    },
+    {
+      "match": "kitty|ghostty|alacritty|foot|code|zed|cursor",
+      "style": "code"
+    },
+    {
+      "match": "mail|thunderbird|geary",
+      "style": "email"
+    }
+  ]
+}
