@@ -34,6 +34,17 @@ ln -sfn ~/.local/bin/omarchy-dictation-cornerstone ~/.local/bin/cornerstone
 [ -e ~/.local/share/muse-agent ] || ln -s "$here/muse-agent" ~/.local/share/muse-agent
 ln -sfn "$here/jarvis/jarvisd.py" ~/.local/share/cornerstone-jarvis/jarvisd.py
 
+# Dictation: seed settings on a machine that has none (Mistral engine, no key
+# stored), and add any settings file a newer version introduced. Existing
+# files are never overwritten.
+dict_conf="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/dictation-cornerstone"
+mkdir -p "$dict_conf"
+cp -rn "$here/dictation/defaults/." "$dict_conf/"
+chmod 600 "$dict_conf/config.json"
+for c in jq curl pw-record wl-copy hyprctl; do
+  command -v "$c" >/dev/null || echo "Note: '$c' is not installed; dictation needs it."
+done
+
 # Register the Muse usage native messaging host for every Chromium-family browser present
 ext_id="$(cat "$here/muse-agent/ext-id.txt")"
 browser_dirs=(
@@ -64,7 +75,7 @@ if (( ALL_SYSTEMD )); then
   for u in "$here"/systemd/*; do cp -rn "$u" ~/.config/systemd/user/; done
 else
   # Always safe general units
-  for u in cornerstone-jarvis.service cornerstone-stt.service; do
+  for u in cornerstone-jarvis.service cornerstone-stt.service cornerstone-dictation-dashboard.service; do
     [[ -e "$here/systemd/$u" ]] && cp -rn "$here/systemd/$u" ~/.config/systemd/user/
   done
   # Discrete GPU units only on machines with discrete VRAM
@@ -80,6 +91,7 @@ else
 fi
 
 systemctl --user daemon-reload 2>/dev/null || true
+systemctl --user enable --now cornerstone-dictation-dashboard.service 2>/dev/null || true
 
 echo "=== Cornerstone Device Profile ==="
 "$here/bin/cornerstone-device" --human || true
