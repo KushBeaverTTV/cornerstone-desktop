@@ -124,7 +124,7 @@ def status():
 def history():
     """All dictations, oldest first. Lines that are not valid records are skipped."""
     out = []
-    for line in read_text(os.path.join(STATE_DIR, "history.jsonl")).splitlines():
+    for line in read_text(os.path.join(STATE_DIR, "history.jsonl")).split("\n"):
         try:
             r = json.loads(line)
         except ValueError:
