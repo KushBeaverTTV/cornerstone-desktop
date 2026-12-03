@@ -382,15 +382,18 @@ record_history() {
   [[ $(cfg '(.history | if . == null then true else . end)') == true ]] || return 0
   local f="$STATE_DIR/history.jsonl" max bytes
   bytes=$(stat -c %s "$5" 2>/dev/null || echo 0)
+  # Same lock the dashboard takes to delete entries.
+  exec 8>"$STATE_DIR/history.lock"; flock -w 10 8
   jq -nc --arg raw "$1" --arg text "$2" --argjson stt "$3" --argjson polish "$4" --argjson bytes "$bytes" \
     --arg app "${DICT_APP:-}" --arg style "${DICT_STYLE:-$(cfg '.style // "natural"')}" \
     --arg engine "$(cfg '.stt_engine // "local"')" --argjson ts "$(date +%s)" \
     '{ts:$ts, text:$text, raw:$raw, words:($text | [scan("\\S+")] | length),
       audio_s:(([$bytes - 44, 0] | max) / 32000 | . * 10 | round / 10),
-      stt_ms:$stt, polish_ms:$polish, engine:$engine, app:$app, style:$style}' >>"$f" 2>/dev/null || return 0
+      stt_ms:$stt, polish_ms:$polish, engine:$engine, app:$app, style:$style}' >>"$f" 2>/dev/null || { exec 8>&-; return 0; }
   max=$(cfg '.history_max // 2000')
   if (( $(wc -l <"$f") > max + 200 )); then tail -n "$max" "$f" >"$f.tmp" && mv -f "$f.tmp" "$f"; fi
   chmod 600 "$f" 2>/dev/null
+  exec 8>&-
 }
 
 # shape_text TEXT -> text ready to deliver. config .newlines:

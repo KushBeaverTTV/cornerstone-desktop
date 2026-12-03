@@ -9,6 +9,7 @@ command, and every setting lives in the files that command already reads.
 """
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import re
@@ -324,21 +325,28 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": r.returncode == 0, "status": status(), "error": r.stderr.strip()[-300:] if r.returncode else ""})
         elif path == "/api/history/delete":
             target = os.path.join(STATE_DIR, "history.jsonl")
-            if body.get("all") is True:
-                keep = []
-            elif isinstance(body.get("ts"), (int, float)) and isinstance(body.get("text"), str):
-                keep, dropped = [], False
-                for r in history():
-                    if not dropped and r["ts"] == body["ts"] and r["text"] == body["text"]:
-                        dropped = True
-                    else:
-                        keep.append(r)
-            else:
-                return self.send_json({"error": "bad request"}, 400)
-            write_text(target, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
-            self.send_json({"ok": True})
+            os.makedirs(STATE_DIR, exist_ok=True)
+            # Same lock the engine takes to append, so a take finishing now is not lost.
+            with open(os.path.join(STATE_DIR, "history.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.delete_history(body, target)
         else:
             self.send_json({"error": "not found"}, 404)
+
+    def delete_history(self, body, target):
+        if body.get("all") is True:
+            keep = []
+        elif isinstance(body.get("ts"), (int, float)) and isinstance(body.get("text"), str):
+            keep, dropped = [], False
+            for r in history():
+                if not dropped and r["ts"] == body["ts"] and r["text"] == body["text"]:
+                    dropped = True
+                else:
+                    keep.append(r)
+        else:
+            return self.send_json({"error": "bad request"}, 400)
+        write_text(target, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        self.send_json({"ok": True})
 
 
 def main():
