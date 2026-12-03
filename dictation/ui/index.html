@@ -53,7 +53,8 @@ textarea{width:100%;min-height:300px;font:13px/1.5 ui-monospace,"JetBrains Mono"
 .set{display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:10px 18px;align-items:center;max-width:820px}
 .set label{color:var(--fg2)}
 .set small{display:block;color:var(--mut)}
-.tw{display:flex;gap:8px}.tw input{flex:1}
+.tw{display:flex;gap:8px;flex-wrap:wrap}.tw input{flex:1;min-width:160px}
+@media (max-width:900px){.set{grid-template-columns:1fr;gap:4px 0}.set>label{margin-top:10px}}
 .bar{display:flex;align-items:center;gap:10px;margin:6px 0}
 .bar i{display:block;height:8px;border-radius:4px;background:var(--acc)}
 .bar span{color:var(--fg2);min-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -82,7 +83,7 @@ textarea{width:100%;min-height:300px;font:13px/1.5 ui-monospace,"JetBrains Mono"
   <main>
     <section id="home">
       <h1>Home</h1><p class="sub" id="homeSub"></p>
-      <div class="warn" id="keyWarn" hidden>No Mistral key saved, so nothing can be transcribed yet. Add it under Settings.</div>
+      <div class="warn" id="keyWarn" hidden></div>
       <div class="grid" id="cards"></div>
       <h2>Try it</h2>
       <textarea id="try" style="min-height:70px;font:inherit" placeholder="Click here, hold your dictation key and talk. The button on the left dictates into this box too."></textarea>
@@ -153,7 +154,9 @@ textarea{width:100%;min-height:300px;font:13px/1.5 ui-monospace,"JetBrains Mono"
 <div id="toast"></div>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-let S = {config:{}, key:{}}, hOffset = 0;
+let S = {config:{}, key:{}}, hOffset = 0, stylesDirty = false;
+// What the engine uses when config.json does not say.
+const DEFAULTS = {stt_engine:"local", stt_model:"voxtral-mini-transcribe-3", polish_model:"mistral-small-latest", language:"", delivery:"paste", newlines:"paragraphs", max_record_seconds:600};
 const TOGGLES = [["polish","Clean up with Mistral","Fix mis-hearings and punctuation after transcribing."],["fillers","Remove um and uh",""],["spoken_breaks","\"New paragraph\" makes a break",""],["sounds","Start and stop sounds",""],["pause_media","Pause music while recording",""],["restore_clipboard","Put the clipboard back after pasting",""],["history","Keep history","Off stops logging new dictations; stats stop growing."]];
 const STATUS = {idle:"Ready",recording:"Listening",processing:"Transcribing",error:"Last take failed",nokey:"No API key"};
 
@@ -196,13 +199,14 @@ async function loadState() {
   $("#dot").className = "dot " + st; $("#statusText").textContent = STATUS[st] || st;
   $("#app").classList.toggle("rec", st === "recording");
   $("#talk").textContent = st === "recording" ? "Stop" : "Start dictating";
-  const needKey = !S.key.set && (S.config.stt_engine === "mistral" || S.config.polish !== false);
-  $("#keyWarn").hidden = !needKey;
+  const cloud = S.config.stt_engine === "mistral";
+  $("#keyWarn").hidden = S.key.set || !(cloud || S.config.polish !== false);
+  $("#keyWarn").textContent = cloud ? "No Mistral key saved, so nothing can be transcribed yet. Add it under Settings." : "No Mistral key saved, so text is typed as heard, without cleanup. Add a key under Settings, or turn cleanup off.";
   $("#keyState").textContent = S.key.set ? "Saved" + (S.key.hint ? ", ends in " + S.key.hint : "") : "Not set";
 }
 function fillSettings() {
   const c = S.config;
-  for (const n of $$("[data-k]")) if (document.activeElement !== n) n.value = c[n.dataset.k] ?? "";
+  for (const n of $$("[data-k]")) if (document.activeElement !== n) n.value = c[n.dataset.k] ?? DEFAULTS[n.dataset.k] ?? "";
   const box = $("#toggles"); box.replaceChildren();
   for (const [k, label, help] of TOGGLES) {
     const cb = el("input", {type:"checkbox"}); cb.checked = c[k] !== false;
@@ -251,7 +255,7 @@ async function saveStyles() {
   const rules = $$(".rr").map(r => ({match:r.querySelector(".rm").value.trim(), style:r.querySelector(".rs").value.trim()})).filter(r => r.match && r.style);
   const unknown = rules.find(r => styles[r.style] === undefined);
   if (unknown) return toast(`Rule "${unknown.match}" names a style that does not exist: ${unknown.style}`, true);
-  await saveConfig({styles, style:def, app_styles:rules}); fillStyles();
+  await saveConfig({styles, style:def, app_styles:rules}); stylesDirty = false; fillStyles();
 }
 
 function show(tab) {
@@ -260,7 +264,7 @@ function show(tab) {
   if (tab === "home") loadStats();
   if (tab === "history") loadHistory(true);
   if (tab === "dictionary" || tab === "snippets" || tab === "styles") loadFiles();
-  if (tab === "styles") fillStyles();
+  if (tab === "styles" && !stylesDirty) fillStyles();
   if (tab === "settings") fillSettings();
   location.hash = tab;
 }
@@ -273,8 +277,9 @@ $("#talk").addEventListener("click", () => { show("home"); $("#try").focus(); ap
 $("#hq").addEventListener("input", () => { clearTimeout(loadHistory.t); loadHistory.t = setTimeout(() => loadHistory(true), 200); });
 $("#hmore").addEventListener("click", () => loadHistory(false));
 $("#hclear").addEventListener("click", () => { if (confirm("Delete the whole dictation history? This cannot be undone.")) api("/api/history/delete", {all:true}).then(() => { loadHistory(true); toast("History deleted"); }).catch(fail); });
-$("#styleAdd").addEventListener("click", () => $("#styleList").append(styleRow("", "")));
-$("#ruleAdd").addEventListener("click", () => $("#ruleList").append(ruleRow("", S.config.style || "")));
+$("#styleAdd").addEventListener("click", () => { stylesDirty = true; $("#styleList").append(styleRow("", "")); });
+$("#ruleAdd").addEventListener("click", () => { stylesDirty = true; $("#ruleList").append(ruleRow("", S.config.style || "")); });
+for (const id of ["#styleList", "#ruleList"]) for (const ev of ["input", "change", "click"]) $(id).addEventListener(ev, () => stylesDirty = true);
 $("#styleSave").addEventListener("click", () => saveStyles().catch(fail));
 $("#keySave").addEventListener("click", () => { const k = $("#key").value.trim(); if (!k) return toast("Paste a key first.", true); api("/api/key", {key:k}).then(() => { $("#key").value = ""; toast("Key saved"); loadState(); }).catch(fail); });
 $("#keyDel").addEventListener("click", () => { if (confirm("Remove the saved Mistral key?")) api("/api/key", {key:""}).then(() => { toast("Key removed"); loadState(); }).catch(fail); });
