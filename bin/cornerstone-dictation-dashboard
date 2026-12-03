@@ -72,7 +72,8 @@ def _regex_ok(pattern):
 
 
 def peer_uid(client_port, server_port):
-    """Uid owning the loopback socket that connected from client_port; None when it cannot be told."""
+    """Uid owning the loopback socket that connected from client_port: None where the
+    kernel table cannot be read at all (not Linux), -1 when the connection is not in it."""
     try:
         with open("/proc/net/tcp") as f:
             rows = f.read().splitlines()[1:]
@@ -83,7 +84,7 @@ def peer_uid(client_port, server_port):
         p = row.split()
         if len(p) > 7 and p[1] == local and p[2] == remote:
             return int(p[7])
-    return None
+    return -1
 
 
 def read_text(path, default=""):
