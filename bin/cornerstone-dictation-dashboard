@@ -26,7 +26,10 @@ CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, 
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "omarchy-dictation-cornerstone")
 THEME_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "omarchy", "current", "theme", "colors.toml")
 UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "dictation", "ui")
-ENGINE = os.environ.get("CORNERSTONE_ENGINE_CMD") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "omarchy-dictation-cornerstone")
+# The installed path first: `cornerstone panic` finds running jobs by it.
+_INSTALLED = os.path.join(HOME, ".local", "bin", "omarchy-dictation-cornerstone")
+ENGINE = os.environ.get("CORNERSTONE_ENGINE_CMD") or (
+    _INSTALLED if os.path.exists(_INSTALLED) else os.path.join(os.path.dirname(os.path.realpath(__file__)), "omarchy-dictation-cornerstone"))
 API = os.environ.get("CORNERSTONE_MISTRAL_API", "https://api.mistral.ai/v1")
 DEFAULT_PORT = 29340
 TYPING_WPM = 40
