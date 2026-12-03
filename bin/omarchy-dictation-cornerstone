@@ -387,7 +387,7 @@ record_history() {
   local f="$STATE_DIR/history.jsonl" max bytes
   bytes=$(stat -c %s "$5" 2>/dev/null || echo 0)
   # Same lock the dashboard takes to delete entries.
-  exec 8>"$STATE_DIR/history.lock"; flock -w 10 8
+  exec 8>"$STATE_DIR/history.lock"; flock 8
   jq -nc --arg raw "$1" --arg text "$2" --argjson stt "$3" --argjson polish "$4" --argjson bytes "$bytes" \
     --arg app "${DICT_APP:-}" --arg style "${DICT_STYLE:-$(cfg '.style // "natural"')}" \
     --arg engine "$(cfg '.stt_engine // "local"')" --argjson ts "$(date +%s)" \
