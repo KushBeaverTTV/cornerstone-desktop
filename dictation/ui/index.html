@@ -214,7 +214,7 @@ function fillSettings() {
     box.append(el("label", {text:label}, help ? el("small", {text:help}) : ""), el("div", {}, cb));
   }
 }
-async function saveConfig(patch) { try { S.config = (await api("/api/config", patch)).config; toast("Saved"); } catch (e) { fail(e); fillSettings(); } }
+async function saveConfig(patch) { try { S.config = (await api("/api/config", patch)).config; toast("Saved"); return true; } catch (e) { fail(e); fillSettings(); return false; } }
 
 async function loadStats() {
   let s; try { s = await api("/api/stats"); } catch (e) { return; }
@@ -255,7 +255,7 @@ async function saveStyles() {
   const rules = $$(".rr").map(r => ({match:r.querySelector(".rm").value.trim(), style:r.querySelector(".rs").value.trim()})).filter(r => r.match && r.style);
   const unknown = rules.find(r => styles[r.style] === undefined);
   if (unknown) return toast(`Rule "${unknown.match}" names a style that does not exist: ${unknown.style}`, true);
-  await saveConfig({styles, style:def, app_styles:rules}); stylesDirty = false; fillStyles();
+  if (await saveConfig({styles, style:def, app_styles:rules})) { stylesDirty = false; fillStyles(); }
 }
 
 function show(tab) {
