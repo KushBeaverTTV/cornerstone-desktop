@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# messages-ctl — drive the one Google Messages web app window & read recent SMS
+# notifications from the Dynamic Island inbox.
+#
+#   open              bring Google Messages here (closing extra copies) or launch it
+#   hide              park Google Messages in the hidden scratchpad
+#   close             close Google Messages
+#   new [draft...]    open Google Messages (copies optional draft to clipboard)
+#   recent            print recent Google Messages notifications as JSON
+#   state             print {"open":N,"unread":M,"latest":{...}}
+set -u
+P='^(brave|chrome|chromium)-messages\.google\.com__.*$'
+INBOX="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/dynamic-island/inbox.json"
+
+read_recent_json() {
+  python3 - "$INBOX" <<'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    rows = json.load(open(path, "r", encoding="utf-8"))
+except Exception:
+    rows = []
+out = []
+for r in rows if isinstance(rows, list) else []:
+    if not isinstance(r, dict):
+        continue
+    app = str(r.get("app") or "").lower()
+    entry = str(r.get("desktopEntry") or "").lower()
+    summary = str(r.get("summary") or "")
+    body = str(r.get("body") or "")
+    hay = f"{app} {entry} {summary}".lower()
+    if "messages.google" in hay or "google messages" in hay or (app in ("chrome", "google-chrome", "chromium") and "messages" in hay):
+        out.append({
+            "sender": summary.strip(),
+            "body": body.strip(),
+            "time": r.get("time") or 0,
+        })
+print(json.dumps(out[:10], ensure_ascii=False))
+PY
+}
+
+case "${1:-}" in
+  open)
+    exec app-summon "$P" webapp-chrome https://messages.google.com/web/conversations ;;
+  hide)
+    exec app-summon --hide "$P" ;;
+  close)
+    exec app-summon --close "$P" ;;
+  new)
+    shift
+    if (( $# > 0 )); then
+      printf '%s' "$*" | wl-copy 2>/dev/null || true
+    fi
+    exec app-summon "$P" webapp-chrome https://messages.google.com/web/conversations ;;
+  recent)
+    read_recent_json ;;
+  state)
+    n=$(app-summon --count "$P" 2>/dev/null | head -n1)
+    n=${n:-0}
+    rec=$(read_recent_json)
+    python3 - "$n" "$rec" <<'PY'
+import json, sys
+n = int(sys.argv[1] or 0)
+rec = json.loads(sys.argv[2] or "[]")
+print(json.dumps({"open": n, "unread": len(rec), "latest": rec[0] if rec else None}, ensure_ascii=False))
+PY
+    ;;
+  *)
+    sed -n '2,10p' "$0"; exit 1 ;;
+esac

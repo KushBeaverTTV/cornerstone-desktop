@@ -2,13 +2,30 @@
 """CLI control client for cornerstone-jarvis daemon.
 
 Usage:
-  cornerstone-jarvis listen           # start/stop voice capture -> agy
-  cornerstone-jarvis ask "prompt..."  # send text prompt -> agy
-  cornerstone-jarvis stop             # stop listening / thinking / speaking
-  cornerstone-jarvis reset            # clear thread & start fresh
-  cornerstone-jarvis wake [on|off|toggle]
-  cornerstone-jarvis tts [on|off|toggle]
-  cornerstone-jarvis status           # print current state JSON
+  cornerstone-jarvis listen                     # start/stop voice capture -> agy
+  cornerstone-jarvis ask "prompt..."            # send (or queue) prompt -> fast-path / agy
+  cornerstone-jarvis interrupt "prompt..."      # cancel active turn and ask immediately
+  cornerstone-jarvis stop                       # stop listening / thinking / speaking & clear queue
+  cornerstone-jarvis clear-queue                # clear queued follow-up prompts
+  cornerstone-jarvis reset                      # archive current chat & start a new one
+  cornerstone-jarvis wake [on|off|toggle]       # control hands-free "Hey Jarvis" wake word
+  cornerstone-jarvis tts [on|off|toggle]        # control spoken voice replies
+  cornerstone-jarvis replay                     # replay the last spoken reply
+  cornerstone-jarvis mode [fast|balanced|deep|cycle]  # model speed/depth preset
+  cornerstone-jarvis safe [on|off|toggle]       # safe mode (confirm destructive PC actions)
+  cornerstone-jarvis context [on|off|toggle]    # inject live desktop/GPU/rig context
+  cornerstone-jarvis attach-screen              # attach focused monitor screenshot to next prompt
+  cornerstone-jarvis attach-clipboard           # attach clipboard text to next prompt
+  cornerstone-jarvis clear-attachments          # clear pending attachments
+  cornerstone-jarvis quick <action>             # run a 1-click PC action (gamemode, reclaim, clip, ...)
+  cornerstone-jarvis confirm | deny             # confirm or cancel a pending destructive action
+  cornerstone-jarvis vitals                     # refresh & print live PC vitals JSON
+  cornerstone-jarvis status                     # print current state JSON
+  cornerstone-jarvis history                    # print active thread chat history JSON
+  cornerstone-jarvis threads                    # list saved recent threads
+  cornerstone-jarvis load <threadId>            # switch back to a saved thread
+  cornerstone-jarvis delete-thread <id>         # delete a saved thread
+  cornerstone-jarvis clear-history              # wipe active chat and all saved threads
 """
 import json
 import os
@@ -37,24 +54,31 @@ def send(cmd: str, arg: str = "") -> dict:
     ensure_daemon()
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(5.0)
-    s.connect(SOCK_PATH)
-    s.sendall(json.dumps({"cmd": cmd, "arg": arg}).encode("utf-8"))
-    data = b""
-    while True:
-        chunk = s.recv(65536)
-        if not chunk:
-            break
-        data += chunk
-        if b"\n" in chunk:
-            break
-    s.close()
+    try:
+        s.connect(SOCK_PATH)
+        payload = (json.dumps({"cmd": cmd, "arg": arg}, ensure_ascii=False) + "\n").encode("utf-8")
+        s.sendall(payload)
+        try:
+            s.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        data = b""
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+            if b"\n" in chunk:
+                break
+    finally:
+        s.close()
     return json.loads(data.decode("utf-8"))
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__.strip())
-        sys.exit(1)
+        sys.exit(0 if len(sys.argv) >= 2 else 1)
     cmd = sys.argv[1].lower()
     arg = " ".join(sys.argv[2:]) if len(sys.argv) > 2 else ""
     try:
@@ -62,7 +86,7 @@ def main():
     except Exception as e:
         print(json.dumps({"ok": False, "error": str(e)}))
         sys.exit(1)
-    print(json.dumps(res))
+    print(json.dumps(res, ensure_ascii=False))
     if not res.get("ok"):
         sys.exit(1)
 

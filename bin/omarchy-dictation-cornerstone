@@ -197,7 +197,8 @@ transcribe() {
     return
   fi
   local out
-  rm -f "$STATE_DIR/alt_raw"
+  local alt_file="${ALT_RAW_FILE:-$STATE_DIR/alt_raw}"
+  rm -f "$alt_file"
   # Long takes skip Qwen: on a 35-minute take (10 Nov) it grew to 8 GB of RAM
   # plus 5 GB of swap and froze the machine. Whisper handles long audio in
   # chunks. 16 kHz mono s16 = 32000 bytes per second (config .qwen_max_seconds).
@@ -230,7 +231,7 @@ transcribe() {
       verdict=$(pick_transcript "$q" "$wref")
       log "engine pick: $verdict"
       if [[ $verdict == Q* ]]; then
-        (( wrc == 0 )) && printf '%s' "$w" >"$STATE_DIR/alt_raw"
+        (( wrc == 0 )) && printf '%s' "$w" >"$alt_file"
         printf '%s' "$q"; return 0
       fi
     else
@@ -429,41 +430,60 @@ deliver() {
 now_ms() { date +%s%3N; }
 
 process() {
-  local wav=$1 raw text t0 t1 t2
-  set_status processing
+  local wav=$1 mode=${2:-type} raw text t0 t1 t2
+  local silent=0 alt_file="$STATE_DIR/alt_raw"
+  if [[ $mode == silent ]]; then
+    silent=1
+    alt_file=$(mktemp "$STATE_DIR/alt.XXXXXX")
+  fi
+  (( silent )) || set_status processing
   t0=$(now_ms)
-  raw=$(transcribe "$wav") || {
-    cp -f "$wav" "$STATE_DIR/last.wav" 2>/dev/null
-    set_status error
-    notify "Cornerstone failed" "Audio kept — run: cornerstone retry"
+  raw=$(ALT_RAW_FILE="$alt_file" transcribe "$wav") || {
+    (( silent )) && rm -f "$alt_file"
+    if (( ! silent )); then
+      cp -f "$wav" "$STATE_DIR/last.wav" 2>/dev/null
+      set_status error
+      notify "Cornerstone failed" "Audio kept — run: cornerstone retry"
+    fi
     return 1
   }
   t1=$(now_ms)
-  cp -f "$wav" "$STATE_DIR/last.wav" 2>/dev/null
-  # Keep the 10 most recent takes so engines/models can be compared on real speech.
-  [[ ${2:-type} == type ]] && mkdir -p "$STATE_DIR/takes" && cp -f "$wav" "$STATE_DIR/takes/$(date +%Y%m%d-%H%M%S).wav" 2>/dev/null
-  ls -1t "$STATE_DIR/takes"/*.wav 2>/dev/null | tail -n +11 | xargs -r rm -f
+  if (( ! silent )); then
+    cp -f "$wav" "$STATE_DIR/last.wav" 2>/dev/null
+    # Keep the 10 most recent takes so engines/models can be compared on real speech.
+    [[ $mode == type ]] && mkdir -p "$STATE_DIR/takes" && cp -f "$wav" "$STATE_DIR/takes/$(date +%Y%m%d-%H%M%S).wav" 2>/dev/null
+    ls -1t "$STATE_DIR/takes"/*.wav 2>/dev/null | tail -n +11 | xargs -r rm -f
+  fi
   # Whisper breaks lines per segment, not per paragraph: flatten them.
   raw=$(printf '%s' "$raw" | tr '\r\n' '  ' | tr -s ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-  if [[ -z $raw ]]; then log "empty transcript"; set_status idle; return 0; fi
+  if [[ -z $raw ]]; then
+    if (( silent )); then rm -f "$alt_file"; else log "empty transcript"; set_status idle; fi
+    return 0
+  fi
   raw=$(fix_text "$raw")
-  if [[ -z $raw ]]; then log "empty transcript"; set_status idle; return 0; fi
-  printf '%s\n' "$raw" >"$STATE_DIR/last_raw"
+  if [[ -z $raw ]]; then
+    if (( silent )); then rm -f "$alt_file"; else log "empty transcript"; set_status idle; fi
+    return 0
+  fi
+  (( silent )) || printf '%s\n' "$raw" >"$STATE_DIR/last_raw"
   # A second model's version of the same audio, when there is one and it
   # differs: polish uses it to settle words the main model may have misheard.
   local alt=""
-  if [[ -s $STATE_DIR/alt_raw ]]; then
-    alt=$(fix_text "$(cat "$STATE_DIR/alt_raw")")
+  if [[ -s $alt_file ]]; then
+    alt=$(fix_text "$(cat "$alt_file")")
     [[ ${alt,,} == "${raw,,}" ]] && alt=""
   fi
+  (( silent )) && rm -f "$alt_file"
   text=$(polish "$raw" "$alt")
   t2=$(now_ms)
   text=$(spoken_breaks "$(fix_text "$text")")
   # Straight quotes always: curly ones break shells, code and search.
   text=$(shape_text "$text" | sed -e "s/[‘’]/'/g" -e 's/[“”]/"/g')
-  printf '%s\n' "$text" >"$STATE_DIR/last_text"
-  log "ok: $(wc -w <<<"$text") words (stt $((t1 - t0)) ms, polish $((t2 - t1)) ms)"
-  if [[ ${2:-type} == type ]]; then
+  if (( ! silent )); then
+    printf '%s\n' "$text" >"$STATE_DIR/last_text"
+    log "ok: $(wc -w <<<"$text") words (stt $((t1 - t0)) ms, polish $((t2 - t1)) ms)"
+  fi
+  if [[ $mode == type ]]; then
     # Serialize output so overlapping runs never interleave.
     exec 9>"$STATE_DIR/type.lock"
     flock -w 120 9
@@ -476,7 +496,7 @@ process() {
   else
     printf '%s\n' "$text"
   fi
-  set_status idle
+  (( silent )) || set_status idle
 }
 
 # Media: pause whatever is playing while recording, resume only those
@@ -564,7 +584,7 @@ panic() {
     pkill -KILL -P "$p" 2>/dev/null
     kill -KILL "$p" 2>/dev/null
   done
-  rm -f "$PID_FILE" "$WAV" "$STATE_DIR"/job-*.wav "$STATE_DIR"/retry-*.wav "$STATE_DIR"/q.* "$STATE_DIR"/w.*
+  rm -f "$PID_FILE" "$WAV" "$STATE_DIR"/job-*.wav "$STATE_DIR"/retry-*.wav "$STATE_DIR"/q.* "$STATE_DIR"/w.* "$STATE_DIR"/alt.*
   resume_media
   set_status idle
   systemctl --user restart --no-block cornerstone-stt-qwen.service cornerstone-stt-gpu.service cornerstone-stt.service 2>/dev/null
@@ -652,6 +672,6 @@ case "${1:-}" in
   config) cat "$CONFIG" ;;
   transcribe-file)
     [[ -f ${2:-} ]] || { echo "usage: $0 transcribe-file FILE.wav" >&2; exit 1; }
-    process "$2" print ;;
+    process "$2" silent ;;
   *) echo "Usage: $0 start|stop|toggle|cancel|gpu|media-pause <on|off>|fillers <on|off>|spoken-breaks <on|off>|retry [print]|copy-last|polish-on|polish-off|style <name>|engine <qwen|local|cpu|mistral>|delivery <paste|type>|newlines <paragraphs|space>|config|transcribe-file <wav>" >&2; exit 1 ;;
 esac

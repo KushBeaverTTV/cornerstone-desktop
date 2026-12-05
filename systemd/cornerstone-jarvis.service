@@ -9,6 +9,7 @@ ExecStart=%h/.local/share/cornerstone-jarvis/venv/bin/python -u %h/.local/share/
 Restart=on-failure
 RestartSec=3
 Environment=PATH=%h/.local/share/mise/shims:%h/.local/share/mise/installs/antigravity-cli/latest:%h/.local/bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin
+Environment=OMARCHY_PATH=/usr/share/omarchy
 Environment=ORT_LOGGING_LEVEL=3
 
 [Install]

@@ -10,6 +10,7 @@ ln -sfn ~/.local/bin/omarchy-dictation-cornerstone ~/.local/bin/cornerstone
 [ -e ~/.local/share/muse-agent ] || ln -s "$here/muse-agent" ~/.local/share/muse-agent
 mkdir -p ~/.local/share/cornerstone-jarvis
 ln -sfn "$here/jarvis/jarvisd.py" ~/.local/share/cornerstone-jarvis/jarvisd.py
+ln -sfn "$here/jarvis/jarvis_pc.py" ~/.local/share/cornerstone-jarvis/jarvis_pc.py
 ext_id="$(cat "$here/muse-agent/ext-id.txt")"
 for host_dir in ~/.config/google-chrome/NativeMessagingHosts ~/.config/chromium/NativeMessagingHosts; do
   cat > "$host_dir/com.kushbeaverttv.muse_usage.json" <<JSON
