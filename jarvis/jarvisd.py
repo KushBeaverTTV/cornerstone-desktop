@@ -45,6 +45,8 @@ THREADS_PATH = os.path.join(STATE_DIR, "threads.json")
 CONF_PATH = os.path.join(CONF_DIR, "config.json")
 SOCK_PATH = os.path.join(STATE_DIR, "jarvis.sock")
 VOICE_MODEL = os.path.join(DATA_DIR, "models", "en_GB-alan-medium.onnx")
+KOKORO_MODEL = os.path.join(DATA_DIR, "models", "kokoro-v1.0.onnx")
+KOKORO_VOICES = os.path.join(DATA_DIR, "models", "voices-v1.0.bin")
 DICTATION_BIN = os.path.join(HOME, ".local", "bin", "omarchy-dictation-cornerstone")
 WORK_DIR = os.path.join(HOME, "Work") if os.path.isdir(os.path.join(HOME, "Work")) else HOME
 
@@ -58,7 +60,7 @@ MAX_SOCKET_BYTES = 256 * 1024
 MAX_QUEUED_PROMPTS = 8
 MAX_TOOL_STEPS = 5
 STREAM_FLUSH_INTERVAL = 0.09  # Throttle disk flushes while streaming tokens
-TTS_SPOKEN_CHAR_BUDGET = 480
+TTS_SPOKEN_CHAR_BUDGET = 650
 
 SPEED_MODES = ("fast", "balanced", "deep")
 SPEED_MODE_ARGS = {
@@ -70,9 +72,15 @@ SPEED_MODE_ARGS = {
 DEFAULT_CONFIG = {
     "wakeEnabled": True,
     "ttsEnabled": True,
+    "ttsEngine": "kokoro",
+    "kokoroVoice": "bm_george",
+    "kokoroSpeed": 1.05,
+    "kokoroLang": "en-gb",
     "wakeThreshold": 0.55,
     "silenceSeconds": 1.35,
-    "maxListenSeconds": 35.0,
+    "maxListenSeconds": 120.0,
+    "noSpeechTimeoutSeconds": 6.0,
+    "vadThreshold": 0.45,
     "threadTtlSeconds": 7200,
     "speechRmsThreshold": 380,
     "speedMode": "balanced",
@@ -435,6 +443,8 @@ class JarvisDaemon:
         self.conf_path = os.path.join(conf_dir, "config.json")
         self.sock_path = os.path.join(state_dir, "jarvis.sock")
         self.voice_model = os.path.join(data_dir, "models", "en_GB-alan-medium.onnx")
+        self.kokoro_model = os.path.join(data_dir, "models", "kokoro-v1.0.onnx")
+        self.kokoro_voices = os.path.join(data_dir, "models", "voices-v1.0.bin")
 
         os.makedirs(self.state_dir, exist_ok=True)
         os.makedirs(self.conf_dir, exist_ok=True)
@@ -483,7 +493,7 @@ class JarvisDaemon:
             "level": 0.0,
             "turnCount": 0,
             "wakeReady": False,
-            "ttsReady": os.path.isfile(self.voice_model),
+            "ttsReady": os.path.isfile(self.kokoro_model) or os.path.isfile(self.voice_model),
         }
         self._last_thread_at = 0.0
         self._msg_seq = 0
@@ -496,6 +506,10 @@ class JarvisDaemon:
         self._wake_model = None
         self._piper_voice = None
         self._piper_lock = threading.Lock()
+        self._kokoro_voice = None
+        self._kokoro_lock = threading.Lock()
+        self._vad_model = None
+        self._vad_lock = threading.Lock()
         self._wake_cooldown_until = 0.0
         self._prompt_queue = []
         self._pending_action = None
@@ -796,6 +810,46 @@ class JarvisDaemon:
             self._update(wakeReady=False, wakeError=err[:140])
             return None
 
+    def _has_tts_model(self) -> bool:
+        return (
+            (os.path.isfile(self.kokoro_model) and os.path.isfile(self.kokoro_voices))
+            or os.path.isfile(self.voice_model)
+        )
+
+    def _load_kokoro(self):
+        with self._kokoro_lock:
+            if self._kokoro_voice is not None:
+                return self._kokoro_voice
+            if not (os.path.isfile(self.kokoro_model) and os.path.isfile(self.kokoro_voices)):
+                return None
+            try:
+                from kokoro_onnx import Kokoro
+                self._kokoro_voice = Kokoro(self.kokoro_model, self.kokoro_voices)
+                self._update(ttsReady=True)
+                return self._kokoro_voice
+            except Exception as e:
+                sys.stderr.write(f"Kokoro init failed: {e}\n")
+                return None
+
+    def _load_vad(self):
+        with self._vad_lock:
+            if self._vad_model is not None:
+                return self._vad_model
+            try:
+                from openwakeword.vad import VAD
+                self._vad_model = VAD()
+                return self._vad_model
+            except Exception as e:
+                sys.stderr.write(f"Silero VAD init failed: {e}\n")
+                return None
+
+    def _load_tts(self):
+        engine = str(self.cfg.get("ttsEngine", DEFAULT_CONFIG["ttsEngine"])).lower()
+        if engine == "kokoro":
+            if self._load_kokoro() is not None:
+                return
+        self._load_piper()
+
     def _load_piper(self):
         with self._piper_lock:
             if self._piper_voice is not None:
@@ -870,17 +924,36 @@ class JarvisDaemon:
             self._publish_state()
 
     def _play_tts_chunk(self, spoken_text: str, gen: int, idx: int = 0) -> bool:
-        """Synthesize and play one clean spoken chunk via Piper + pw-play."""
+        """Synthesize and play one clean spoken chunk via Kokoro (or Piper fallback) + pw-play."""
         if not spoken_text or not self._is_current_gen(gen):
             return False
-        voice = self._load_piper()
-        if voice is None or not self._is_current_gen(gen):
-            return False
         wav_path = os.path.join(self.state_dir, f"tts-chunk-{idx % 2}.wav")
+        engine = str(self.cfg.get("ttsEngine", DEFAULT_CONFIG["ttsEngine"])).lower()
+        synthesized = False
         try:
-            with wave.open(wav_path, "wb") as wf:
-                voice.synthesize_wav(spoken_text, wf)
-            if not self._is_current_gen(gen):
+            if engine == "kokoro":
+                kokoro = self._load_kokoro()
+                if kokoro is not None and self._is_current_gen(gen):
+                    voice_name = str(self.cfg.get("kokoroVoice", DEFAULT_CONFIG["kokoroVoice"]))
+                    speed = float(self.cfg.get("kokoroSpeed", DEFAULT_CONFIG["kokoroSpeed"]))
+                    lang = str(self.cfg.get("kokoroLang", DEFAULT_CONFIG["kokoroLang"]))
+                    samples, sr = kokoro.create(spoken_text, voice=voice_name, speed=speed, lang=lang)
+                    pcm = np.clip(samples, -1.0, 1.0)
+                    pcm_i16 = (pcm * 32767.0).astype(np.int16)
+                    with wave.open(wav_path, "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(int(sr))
+                        wf.writeframes(pcm_i16.tobytes())
+                    synthesized = True
+            if not synthesized:
+                voice = self._load_piper()
+                if voice is None or not self._is_current_gen(gen):
+                    return False
+                with wave.open(wav_path, "wb") as wf:
+                    voice.synthesize_wav(spoken_text, wf)
+                synthesized = True
+            if not synthesized or not self._is_current_gen(gen):
                 return False
             proc = subprocess.Popen(
                 ["pw-play", "--media-name", "cornerstone-jarvis-tts", wav_path],
@@ -925,7 +998,7 @@ class JarvisDaemon:
         """
         with self.lock:
             tts_on = bool(self.state.get("ttsEnabled"))
-        if not tts_on or not os.path.isfile(self.voice_model):
+        if not tts_on or not self._has_tts_model():
             return (lambda _delta: None), (lambda _full_reply: None), [False]
 
         q = queue.Queue()
@@ -1356,7 +1429,14 @@ class JarvisDaemon:
         started_at = time.time()
         max_sec = float(self.cfg.get("maxListenSeconds", DEFAULT_CONFIG["maxListenSeconds"]))
         sil_sec = float(self.cfg.get("silenceSeconds", DEFAULT_CONFIG["silenceSeconds"]))
+        no_speech_sec = float(self.cfg.get("noSpeechTimeoutSeconds", DEFAULT_CONFIG["noSpeechTimeoutSeconds"]))
         rms_thresh = float(self.cfg.get("speechRmsThreshold", DEFAULT_CONFIG["speechRmsThreshold"]))
+        vad_thresh = float(self.cfg.get("vadThreshold", DEFAULT_CONFIG["vadThreshold"]))
+        vad = self._load_vad()
+        if vad is not None:
+            vad.reset_states()
+        vad_buf = bytearray()
+        ambient_rms = 0.0
         last_level_push = 0.0
 
         proc = None
@@ -1379,16 +1459,32 @@ class JarvisDaemon:
                 if now - started_at >= max_sec:
                     break
                 if not rlist:
+                    if speech_started and (now - speech_started_at) >= 0.45 and (now - last_speech_at) >= sil_sec:
+                        break
+                    if not speech_started and (now - started_at) >= (5.0 if from_wake else no_speech_sec):
+                        break
                     continue
                 data = os.read(fd, CHUNK_BYTES)
                 if not data:
                     break
                 pcm_chunks.append(data)
-                if len(data) >= 2:
-                    arr = np.frombuffer(data[: (len(data) // 2) * 2], dtype=np.int16).astype(np.float32)
-                    rms = float(np.sqrt(np.mean(arr * arr))) if arr.size else 0.0
-                    norm = min(1.0, rms / 4500.0)
-                    if rms >= rms_thresh:
+                vad_buf.extend(data)
+                while len(vad_buf) >= CHUNK_BYTES:
+                    frame_bytes = bytes(vad_buf[:CHUNK_BYTES])
+                    del vad_buf[:CHUNK_BYTES]
+                    arr_i16 = np.frombuffer(frame_bytes, dtype=np.int16)
+                    rms = float(np.sqrt(np.mean(arr_i16.astype(np.float32) ** 2))) if arr_i16.size else 0.0
+                    if vad is not None:
+                        vad_score = float(vad.predict(arr_i16, frame_size=640))
+                        is_speech = vad_score >= vad_thresh
+                        if not is_speech:
+                            ambient_rms = rms if ambient_rms == 0.0 else (ambient_rms * 0.9 + rms * 0.1)
+                        speech_energy = max(0.0, rms - ambient_rms) / 3500.0
+                        norm = min(1.0, max(speech_energy, vad_score * 0.75 if is_speech else 0.0))
+                    else:
+                        is_speech = rms >= rms_thresh
+                        norm = min(1.0, rms / 4500.0)
+                    if is_speech:
                         if not speech_started:
                             speech_started = True
                             speech_started_at = now
@@ -1397,9 +1493,9 @@ class JarvisDaemon:
                         last_level_push = now
                         if self._is_current_gen(gen):
                             self._update(level=round(norm, 2))
-                if speech_started and (now - speech_started_at) >= 0.5 and (now - last_speech_at) >= sil_sec:
+                if speech_started and (now - speech_started_at) >= 0.45 and (now - last_speech_at) >= sil_sec:
                     break
-                if from_wake and not speech_started and (now - started_at) >= 5.0:
+                if not speech_started and (now - started_at) >= (5.0 if from_wake else no_speech_sec):
                     break
         except Exception as e:
             sys.stderr.write(f"Listen error: {e}\n")
@@ -2070,8 +2166,9 @@ class JarvisDaemon:
 
         threading.Thread(target=self._wake_loop, daemon=True).start()
         threading.Thread(target=self._vitals_loop, daemon=True).start()
-        # Pre-warm Piper model in background so first reply speaks instantly.
-        threading.Thread(target=self._load_piper, daemon=True).start()
+        # Pre-warm TTS and Silero VAD models in background so first turn is instant.
+        threading.Thread(target=self._load_tts, daemon=True).start()
+        threading.Thread(target=self._load_vad, daemon=True).start()
 
         def _sig(_signum, _frame):
             self.stop_event.set()
