@@ -356,6 +356,81 @@ def recommend(profile):
     }
 
 
+# What each part of the Cornerstone tools needs on this PC. A command that is
+# missing names the Arch package that provides it. "optional" items are not
+# errors: they only matter if the user wants that part.
+READINESS = [
+    {
+        "id": "dictation",
+        "label": "Dictation (hold a key, speak, text is typed)",
+        "needs": [
+            ("wl-copy", "wl-clipboard"),
+            ("wtype", "wtype"),
+            ("pw-record", "pipewire-audio"),
+            ("jq", "jq"),
+            ("curl", "curl"),
+        ],
+    },
+    {
+        "id": "windows",
+        "label": "Window helpers and desktop notifications",
+        "needs": [("hyprctl", "hyprland"), ("notify-send", "libnotify")],
+    },
+    {
+        "id": "capture",
+        "label": "Screen recording and replay buffer",
+        "any_of": [("gpu-screen-recorder", "gpu-screen-recorder"), ("wf-recorder", "wf-recorder")],
+    },
+    {
+        "id": "android",
+        "label": "Android keyboard bridge (phone dictation over Tailscale)",
+        "needs": [("tailscale", "tailscale")],
+        "optional": True,
+    },
+]
+
+JARVIS_PYTHON = os.path.join(os.path.expanduser("~"), ".local/share/cornerstone-jarvis/venv/bin/python")
+
+
+def check_readiness(profile):
+    """Return one entry per capability: status is ready, needs or optional."""
+    items = []
+    for spec in READINESS:
+        if "any_of" in spec:
+            found = [cmd for cmd, _pkg in spec["any_of"] if shutil.which(cmd)]
+            missing = [] if found else [f"{cmd} (package {pkg})" for cmd, pkg in spec["any_of"]]
+            ok = bool(found)
+            hint = "" if ok else "install one of: " + " or ".join(pkg for _cmd, pkg in spec["any_of"])
+        else:
+            missing = [f"{cmd} (package {pkg})" for cmd, pkg in spec["needs"] if not shutil.which(cmd)]
+            ok = not missing
+            hint = ""
+        if ok:
+            status = "ready"
+        else:
+            status = "optional" if spec.get("optional") else "needs"
+        items.append({"id": spec["id"], "label": spec["label"], "status": status, "missing": missing, "hint": hint})
+
+    jarvis_ok = os.path.isfile(JARVIS_PYTHON)
+    items.append({
+        "id": "jarvis",
+        "label": "Hey Jarvis voice assistant",
+        "status": "ready" if jarvis_ok else "optional",
+        "missing": [] if jarvis_ok else ["Python venv at ~/.local/share/cornerstone-jarvis/venv (see README)"],
+        "hint": "",
+    })
+
+    muse_ok = bool(profile.get("browsers"))
+    items.append({
+        "id": "muse",
+        "label": "Muse usage meter (needs a Chromium-family browser)",
+        "status": "ready" if muse_ok else "optional",
+        "missing": [] if muse_ok else ["Chrome, Chromium, Brave, Vivaldi or Edge"],
+        "hint": "",
+    })
+    return items
+
+
 def build_profile():
     arch = platform.machine()
     model = detect_model()
@@ -415,6 +490,7 @@ def build_profile():
         "services": services,
     }
     profile["recommended"] = recommend(profile)
+    profile["readiness"] = check_readiness(profile)
     return profile
 
 
@@ -435,10 +511,28 @@ def format_human(p):
     return "\n".join(lines)
 
 
+MARKS = {"ready": "OK      ", "needs": "NEEDS   ", "optional": "optional"}
+
+
+def format_readiness(items):
+    lines = ["", "What works on this PC:"]
+    for item in items:
+        lines.append(f"  [{MARKS[item['status']]}] {item['label']}")
+        for missing in item["missing"]:
+            lines.append(f"              missing: {missing}")
+        if item["hint"]:
+            lines.append(f"              {item['hint']}")
+    if any(item["status"] == "needs" for item in items):
+        lines.append("")
+        lines.append("Install the packages marked missing, then run ./install.sh again.")
+    return "\n".join(lines)
+
+
 def main():
     profile = build_profile()
-    if "--human" in sys.argv:
+    if "--human" in sys.argv or "--check" in sys.argv:
         print(format_human(profile))
+        print(format_readiness(profile["readiness"]))
     else:
         print(json.dumps(profile, indent=2))
 

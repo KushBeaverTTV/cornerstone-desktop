@@ -20,7 +20,23 @@ MEMORY_PATH = os.path.join(CONF_DIR, "memory.json")
 GPU_SCRIPT = os.path.join(PLUGINS_DIR, "cornerstone.gpu", "bin", "gpu-vram.py")
 RIG_SCRIPT = os.path.join(PLUGINS_DIR, "cornerstone.rig", "bin", "rig-state.py")
 ELGATO_RESET = os.path.join(HOME, "Work", "reset-elgato-usb.sh")
+ASOUND_CARDS = "/proc/asound/cards"
+STORAGE_MOUNT = "/mnt/storage"
 MAX_MEMORIES = 30
+
+
+def wave3_present() -> bool:
+    """True when this PC has an Elgato Wave:3 sound card (read from ALSA)."""
+    try:
+        with open(ASOUND_CARDS, encoding="utf-8", errors="replace") as fh:
+            return "wave:3" in fh.read().lower()
+    except OSError:
+        return False
+
+
+def storage_present() -> bool:
+    """True when this PC has the optional /mnt/storage drive set up."""
+    return os.path.isdir(STORAGE_MOUNT)
 
 SINK_ALIASES = {
     "headphones": ("headset", "headphone", "corsair", "hs80", "bluez"),
@@ -418,9 +434,9 @@ def collect_vitals(include_crash: bool = True) -> dict:
     busy_pct = int(gpu.get("busyPct") or 0)
 
     warnings = []
-    if rig and not rig.get("wave3Alsa", True) and rig.get("wave3Usb", False):
+    if rig and wave3_present() and not rig.get("wave3Alsa", True) and rig.get("wave3Usb", False):
         warnings.append("Wave:3 USB needs reset")
-    if rig and not rig.get("storageMounted", True):
+    if rig and storage_present() and not rig.get("storageMounted", True):
         warnings.append("/mnt/storage unmounted")
     if failed:
         warnings.append(f"Failed: {', '.join(failed[:3])}")
@@ -688,7 +704,7 @@ def _ritual_gaming() -> tuple:
     free_gb = round(max(0.0, float(gpu.get("totalGb") or 0) - float(gpu.get("usedGb") or 0)), 1)
     audio = v.get("audio") or {}
     issues = []
-    if not (v.get("rig") or {}).get("wave3Alsa", True):
+    if wave3_present() and not (v.get("rig") or {}).get("wave3Alsa", True):
         issues.append("Wave:3 missing")
     if audio.get("muted"):
         issues.append("audio is muted")
@@ -702,12 +718,13 @@ def _ritual_stream() -> tuple:
     gpu = v.get("gpu") or {}
     rc_clips, out_clips, _ = _run_text(["systemctl", "--user", "is-active", "cornerstone-clips.service"], timeout=1.5)
     clips_ok = (rc_clips == 0 and out_clips == "active")
-    checks = [
-        f"Wave:3 {'OK' if rig.get('wave3Alsa', True) else 'NEEDS RESET'}",
-        f"Storage {'OK' if rig.get('storageMounted', True) else 'UNMOUNTED'}",
-        f"Replay Buffer {'ON' if clips_ok else 'OFF'}",
-        f"GPU {gpu.get('usedGb', 0)}/{gpu.get('totalGb', 0)}G ({int(gpu.get('tempC') or 0)}°C)",
-    ]
+    checks = []
+    if wave3_present():
+        checks.append(f"Wave:3 {'OK' if rig.get('wave3Alsa', True) else 'NEEDS RESET'}")
+    if storage_present():
+        checks.append(f"Storage {'OK' if rig.get('storageMounted', True) else 'UNMOUNTED'}")
+    checks.append(f"Replay Buffer {'ON' if clips_ok else 'OFF'}")
+    checks.append(f"GPU {gpu.get('usedGb', 0)}/{gpu.get('totalGb', 0)}G ({int(gpu.get('tempC') or 0)}°C)")
     warns = v.get("warnings") or []
     if warns:
         return True, "Stream Prep check — " + ", ".join(checks) + ". Alerts: " + "; ".join(warns) + "."
@@ -734,7 +751,8 @@ def _ritual_recover() -> tuple:
     failed = v.get("failedServices") or []
     wave_ok = (v.get("rig") or {}).get("wave3Alsa", True)
     parts = ["Restarted PipeWire audio stack."]
-    parts.append("Wave:3 is online." if wave_ok else "Wave:3 still missing from ALSA — run /fix-wave3.")
+    if wave3_present():
+        parts.append("Wave:3 is online." if wave_ok else "Wave:3 still missing from ALSA — run /fix-wave3.")
     if failed:
         parts.append(f"Failed units: {', '.join(failed[:4])}.")
     return True, " ".join(parts)
@@ -887,6 +905,8 @@ def resolve_quick_action(name: str, vitals: dict = None) -> dict:
             ),
         }
     if key == "sunshine":
+        if not os.path.isfile(RIG_SCRIPT):
+            return {"kind": "reply", "reply": "Sunshine controls need the Cornerstone rig plugin, which is not installed here."}
         return {
             "kind": "action",
             "action": _make_action(
@@ -896,6 +916,8 @@ def resolve_quick_action(name: str, vitals: dict = None) -> dict:
             ),
         }
     if key == "lanmouse":
+        if not os.path.isfile(RIG_SCRIPT):
+            return {"kind": "reply", "reply": "LAN Mouse controls need the Cornerstone rig plugin, which is not installed here."}
         return {
             "kind": "action",
             "action": _make_action(
@@ -915,6 +937,8 @@ def resolve_quick_action(name: str, vitals: dict = None) -> dict:
             ),
         }
     if key == "fix-wave3":
+        if not (wave3_present() and os.path.isfile(ELGATO_RESET)):
+            return {"kind": "reply", "reply": "The Wave:3 reset is not set up on this PC."}
         return {
             "kind": "action",
             "action": _make_action(
@@ -997,7 +1021,7 @@ def format_vitals_reply(vitals: dict) -> str:
         rig_bits.append("Sunshine on")
     if rig.get("lanMouse"):
         rig_bits.append("LAN Mouse on")
-    if not rig.get("wave3Alsa", True):
+    if wave3_present() and not rig.get("wave3Alsa", True):
         rig_bits.append("Wave:3 missing from ALSA")
     if rig_bits:
         parts.append("Rig: " + ", ".join(rig_bits) + ".")

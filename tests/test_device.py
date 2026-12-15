@@ -82,5 +82,54 @@ class DeviceProfileTests(unittest.TestCase):
         self.assertIn("gpu", rec["statsTabs"].split(","))
 
 
+class ReadinessTests(unittest.TestCase):
+    """What a stranger sees: ready, needs, or optional, with the package to install."""
+
+    def run_with(self, present):
+        from unittest import mock
+
+        def fake_which(cmd):
+            return f"/usr/bin/{cmd}" if cmd in present else None
+
+        with mock.patch.object(dev.shutil, "which", side_effect=fake_which), \
+                mock.patch.object(dev, "JARVIS_PYTHON", "/nonexistent/python"):
+            return {item["id"]: item for item in dev.check_readiness({"browsers": []})}
+
+    def test_everything_present_is_ready(self):
+        present = {"wl-copy", "wtype", "pw-record", "jq", "curl", "hyprctl", "notify-send",
+                   "gpu-screen-recorder", "tailscale"}
+        items = self.run_with(present)
+        self.assertEqual(items["dictation"]["status"], "ready")
+        self.assertEqual(items["capture"]["status"], "ready")
+        self.assertEqual(items["android"]["status"], "ready")
+
+    def test_missing_dictation_tool_names_its_package(self):
+        present = {"wl-copy", "pw-record", "jq", "curl", "hyprctl", "notify-send"}
+        items = self.run_with(present)
+        self.assertEqual(items["dictation"]["status"], "needs")
+        self.assertEqual(items["dictation"]["missing"], ["wtype (package wtype)"])
+
+    def test_screen_recording_needs_one_of_two(self):
+        items = self.run_with({"wf-recorder"})
+        self.assertEqual(items["capture"]["status"], "ready")
+        items = self.run_with(set())
+        self.assertEqual(items["capture"]["status"], "needs")
+        self.assertIn("gpu-screen-recorder or wf-recorder", items["capture"]["hint"].replace("install one of: ", ""))
+
+    def test_android_bridge_is_optional_not_an_error(self):
+        items = self.run_with({"wl-copy", "wtype", "pw-record", "jq", "curl", "hyprctl", "notify-send"})
+        self.assertEqual(items["android"]["status"], "optional")
+
+    def test_jarvis_and_muse_are_optional_when_absent(self):
+        items = self.run_with(set())
+        self.assertEqual(items["jarvis"]["status"], "optional")
+        self.assertEqual(items["muse"]["status"], "optional")
+
+    def test_report_text_lists_missing_items(self):
+        text = dev.format_readiness(self.run_with({"jq"}).values())
+        self.assertIn("What works on this PC:", text)
+        self.assertIn("NEEDS", text)
+        self.assertIn("wtype (package wtype)", text)
+
 if __name__ == "__main__":
     unittest.main()
