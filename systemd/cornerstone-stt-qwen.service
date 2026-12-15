@@ -1,11 +1,15 @@
 [Unit]
-Description=Cornerstone Qwen3-ASR 1.7B speech server (transcribe.cpp, Vulkan) on RX 7900 XT
+Description=Cornerstone Qwen3-ASR speech server (transcribe.cpp, Vulkan)
 After=network.target
+# Needs a local build of the Qwen server and the model; skipped when they are not there.
+ConditionPathExists=%h/.local/share/cornerstone/dictation/qwen-server/cornerstone-qwen-server
 
 [Service]
 Type=simple
-WorkingDirectory=/mnt/storage/files/dictation
-ExecStart=/mnt/storage/files/dictation/qwen-server/cornerstone-qwen-server /mnt/storage/files/dictation/models/qwen/Qwen3-ASR-1.7B-Q8_0.gguf 29335
+EnvironmentFile=-%h/.config/cornerstone/dictation.env
+Environment=CORNERSTONE_DICTATION_DIR=%h/.local/share/cornerstone/dictation
+WorkingDirectory=%h/.local/share/cornerstone/dictation
+ExecStart=${CORNERSTONE_DICTATION_DIR}/qwen-server/cornerstone-qwen-server ${CORNERSTONE_DICTATION_DIR}/models/qwen/Qwen3-ASR-1.7B-Q8_0.gguf 29335
 Restart=on-failure
 RestartSec=3
 MemoryMax=3G
@@ -13,6 +17,7 @@ MemorySwapMax=256M
 NoNewPrivileges=true
 ProtectHome=read-only
 DevicePolicy=closed
+# Vulkan render nodes. Change these if your GPU uses other device nodes (see ls /dev/dri).
 DeviceAllow=/dev/dri/renderD128 rw
 DeviceAllow=/dev/dri/renderD129 rw
 
