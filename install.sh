@@ -134,14 +134,28 @@ else
     browser_dir="${pair%%:*}"
     host_dir="${pair#*:}"
     [[ -d $browser_dir ]] || continue
-    if (( DRY_RUN )); then say "  would register the host in $host_dir"; registered=$((registered + 1)); continue; fi
+    if (( DRY_RUN )); then
+      if [[ -f "$host_dir/com.kushbeaverttv.muse_usage.json" ]] && grep -q 'usage-host.py' "$host_dir/com.kushbeaverttv.muse_usage.json"; then
+        say "  would replace the old host manifest com.kushbeaverttv.muse_usage.json"
+      fi
+      say "  would register the host in $host_dir"
+      registered=$((registered + 1))
+      continue
+    fi
     mkdir -p "$host_dir"
     chmod +x "$here/muse-agent/usage-host.py"
-    python3 - "$host_dir/com.kushbeaverttv.muse_usage.json" "$HOME/.local/share/muse-agent/usage-host.py" "$ext_id" <<'EOF_PY'
+    # Older installs registered the host as com.kushbeaverttv.muse_usage. Remove
+    # that manifest only when it points at this tool's helper.
+    old_manifest="$host_dir/com.kushbeaverttv.muse_usage.json"
+    if [[ -f $old_manifest ]] && grep -q 'usage-host.py' "$old_manifest"; then
+      if (( DRY_RUN )); then say "  would remove old host manifest $old_manifest"; else rm -f "$old_manifest"; fi
+      note_installed "replaced the old Muse host name (com.kushbeaverttv.muse_usage)"
+    fi
+    python3 - "$host_dir/cornerstone_muse.json" "$HOME/.local/share/muse-agent/usage-host.py" "$ext_id" <<'EOF_PY'
 import json, sys
 path, host, ext_id = sys.argv[1:4]
 manifest = {
-    "name": "com.kushbeaverttv.muse_usage",
+    "name": "cornerstone_muse",
     "description": "Saves Muse quota numbers for the Omarchy bar",
     "path": host,
     "type": "stdio",

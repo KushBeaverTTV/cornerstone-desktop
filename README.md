@@ -114,7 +114,7 @@ Details are in [android-bridge/README.md](android-bridge/README.md).
 - **A part says "missing".** Run `./bin/cornerstone-device --check`. Install the package it names, then run `./install.sh` again.
 - **Dictation does nothing.** Check the engine with `cornerstone config`. If it is `local`, switch to Mistral as shown above. To stop a recording that is stuck, run `cornerstone panic`.
 - **Jarvis service does not start.** It is skipped until the Python environment exists. Check `systemctl --user status cornerstone-jarvis`.
-- **The Muse meter does not update.** The browser must have been opened once (so its profile folder exists), then `./install.sh` must be run again. Load `muse-agent/usage-extension` with "Load unpacked" in `chrome://extensions`.
+- **The Muse meter does not update.** The browser must have been opened once (so its profile folder exists), then `./install.sh` must be run again. Load `muse-agent/usage-extension` with "Load unpacked" in `chrome://extensions`. If you installed an earlier version, run `./install.sh` again and reload the extension there: the helper is now registered as `cornerstone_muse`, and the old `com.kushbeaverttv.muse_usage` manifest is removed.
 - **Nothing is installed to `~/.local/bin`.** Add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile.
 
 ## Not finished

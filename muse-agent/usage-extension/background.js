@@ -8,5 +8,5 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   const url = (sender && sender.url) || "";
   if (!msg || msg.type !== "muse-usage") return;
   if (!ALLOWED_ORIGINS.some((prefix) => url.startsWith(prefix))) return;
-  chrome.runtime.sendNativeMessage("com.kushbeaverttv.muse_usage", msg.data, () => void chrome.runtime.lastError);
+  chrome.runtime.sendNativeMessage("cornerstone_muse", msg.data, () => void chrome.runtime.lastError);
 });
