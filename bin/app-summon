@@ -9,7 +9,7 @@
 #   app-summon --count <class-regex>     print how many windows it has
 #   app-summon --hide <class-regex>      park it in the hidden scratchpad
 #
-# Written 2026-11-11 for the Discord, Muse and Cornerstone HQ bar widgets.
+# Written for the Discord bar widget and other one-window apps.
 set -u
 
 windows() {  # addresses matching the class regex, most recently used first

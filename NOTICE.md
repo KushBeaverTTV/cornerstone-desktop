@@ -16,7 +16,3 @@ below is either a Python package you install yourself or a model file that
 | [numpy](https://numpy.org/), [onnxruntime](https://onnxruntime.ai/) | Python dependencies of Jarvis | BSD-3-Clause and MIT | Not included here. |
 | Mistral API | Optional cloud speech and text polish in dictation | Service terms of Mistral AI | Needs your own API key. Not included here. |
 | `assets/banner.png` | Repository banner | Made for this project by the author | Not a third-party image. |
-
-The Chrome extension in `muse-agent/usage-extension` is original code. It only
-runs on the muse.ai and agent.meta.ai pages, makes no network requests of its
-own, and passes the numbers to the native helper on your PC.

@@ -877,15 +877,6 @@ def resolve_quick_action(name: str, vitals: dict = None) -> dict:
                 "Brought up Discord.",
             ),
         }
-    if key == "hq":
-        return {
-            "kind": "action",
-            "action": _make_action(
-                "hq", "Open Cornerstone HQ", "Summons the Cornerstone HQ window",
-                ["cornerstone-hq-open"],
-                "Opened Cornerstone HQ.",
-            ),
-        }
     if key == "messages":
         return {
             "kind": "action",
@@ -893,15 +884,6 @@ def resolve_quick_action(name: str, vitals: dict = None) -> dict:
                 "messages", "Open Google Messages", "Summons the Google Messages web app window",
                 ["messages-ctl", "open"],
                 "Opened Google Messages.",
-            ),
-        }
-    if key == "muse":
-        return {
-            "kind": "action",
-            "action": _make_action(
-                "muse", "Open Muse", "Summons the Muse Agent window",
-                ["muse-ctl", "open"],
-                "Opened Muse.",
             ),
         }
     if key == "sunshine":
@@ -1042,7 +1024,7 @@ FAST_HELP_TEXT = (
     "- /mute, /unmute, /vol <0-100>, /output <headset|speakers|hdmi> — audio\n"
     "- /discord [open|mute|deafen|hide] — Discord controls\n"
     "- /summon <app>, /ws <1-10>, /kill <app> — windows & processes\n"
-    "- /hq, /muse, /sunshine, /lanmouse — Cornerstone apps & rig\n"
+    "- /sunshine, /lanmouse — Cornerstone rig\n"
     "- /timer <dur> [label] — Dynamic Island timer (e.g. /timer 10m break)\n"
     "- /remember <fact>, /memory, /forget <#> — Jarvis long-term memory\n"
     "- /fix-audio, /fix-wave3, /diagnose, /plugins — recovery & diagnostics"
@@ -1110,10 +1092,6 @@ def try_fast_path(text: str, vitals: dict = None, memory_path: str = MEMORY_PATH
         return resolve_quick_action("clip", vitals)
     if low in ("/rec", "/record", "toggle recording", "start recording", "stop recording"):
         return resolve_quick_action("record", vitals)
-    if low in ("/hq", "open hq", "summon hq", "open cornerstone hq"):
-        return resolve_quick_action("hq", vitals)
-    if low in ("/muse", "open muse", "summon muse"):
-        return resolve_quick_action("muse", vitals)
     if low in ("/sunshine", "toggle sunshine"):
         return resolve_quick_action("sunshine", vitals)
     if low in ("/lanmouse", "toggle lan mouse"):

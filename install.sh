@@ -111,70 +111,9 @@ say "  linked $count commands"
 # 2. Shared folders the tools expect.
 say "Shared folders:"
 link "$here" "$HOME/.local/share/cornerstone-desktop"
-link "$here/muse-agent" "$HOME/.local/share/muse-agent"
 link "$here/jarvis/jarvisd.py" "$HOME/.local/share/cornerstone-jarvis/jarvisd.py"
 link "$here/jarvis/jarvis_pc.py" "$HOME/.local/share/cornerstone-jarvis/jarvis_pc.py"
 note_installed "shared folders linked under ~/.local/share"
-
-# 3. Muse usage meter: register the native host for each browser that is installed.
-say "Muse usage meter (browser native messaging):"
-ext_id_file="$here/muse-agent/ext-id.txt"
-if [[ ! -f $ext_id_file ]]; then
-  note_skipped "Muse usage meter (muse-agent/ext-id.txt is missing)"
-  say "  skipped: muse-agent/ext-id.txt is missing"
-else
-  ext_id="$(tr -d '[:space:]' < "$ext_id_file")"
-  registered=0
-  for pair in \
-    "$HOME/.config/google-chrome:$HOME/.config/google-chrome/NativeMessagingHosts" \
-    "$HOME/.config/chromium:$HOME/.config/chromium/NativeMessagingHosts" \
-    "$HOME/.config/BraveSoftware/Brave-Browser:$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts" \
-    "$HOME/.config/vivaldi:$HOME/.config/vivaldi/NativeMessagingHosts" \
-    "$HOME/.config/microsoft-edge:$HOME/.config/microsoft-edge/NativeMessagingHosts"; do
-    browser_dir="${pair%%:*}"
-    host_dir="${pair#*:}"
-    [[ -d $browser_dir ]] || continue
-    if (( DRY_RUN )); then
-      if [[ -f "$host_dir/com.kushbeaverttv.muse_usage.json" ]] && grep -q 'usage-host.py' "$host_dir/com.kushbeaverttv.muse_usage.json"; then
-        say "  would replace the old host manifest com.kushbeaverttv.muse_usage.json"
-      fi
-      say "  would register the host in $host_dir"
-      registered=$((registered + 1))
-      continue
-    fi
-    mkdir -p "$host_dir"
-    chmod +x "$here/muse-agent/usage-host.py"
-    # Older installs registered the host as com.kushbeaverttv.muse_usage. Remove
-    # that manifest only when it points at this tool's helper.
-    old_manifest="$host_dir/com.kushbeaverttv.muse_usage.json"
-    if [[ -f $old_manifest ]] && grep -q 'usage-host.py' "$old_manifest"; then
-      if (( DRY_RUN )); then say "  would remove old host manifest $old_manifest"; else rm -f "$old_manifest"; fi
-      note_installed "replaced the old Muse host name (com.kushbeaverttv.muse_usage)"
-    fi
-    python3 - "$host_dir/cornerstone_muse.json" "$HOME/.local/share/muse-agent/usage-host.py" "$ext_id" <<'EOF_PY'
-import json, sys
-path, host, ext_id = sys.argv[1:4]
-manifest = {
-    "name": "cornerstone_muse",
-    "description": "Saves Muse quota numbers for the Omarchy bar",
-    "path": host,
-    "type": "stdio",
-    "allowed_origins": [f"chrome-extension://{ext_id}/"],
-}
-with open(path, "w", encoding="utf-8") as fh:
-    json.dump(manifest, fh, indent=2)
-    fh.write("\n")
-EOF_PY
-    registered=$((registered + 1))
-  done
-  if (( registered > 0 )); then
-    note_installed "Muse native messaging host for $registered browser(s)"
-    say "  registered for $registered browser(s)"
-  else
-    note_skipped "Muse native messaging (no browser profile folder yet; open Chrome, Chromium or Brave once, then re-run)"
-    say "  no browser profile folder yet; open the browser once, then run ./install.sh again"
-  fi
-fi
 
 # 4. User services, only the ones this PC can use.
 say "User services (~/.config/systemd/user):"

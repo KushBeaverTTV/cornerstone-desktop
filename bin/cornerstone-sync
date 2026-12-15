@@ -26,9 +26,7 @@ REPOS = [
     ("cornerstone-island", "cornerstone.island"),
     ("cornerstone-phones", "cornerstone.phones"),
     ("cornerstone-audio", "cornerstone.audio"),
-    ("cornerstone-muse", "cornerstone.muse"),
     ("cornerstone-discord", "cornerstone.discord"),
-    ("cornerstone-hq-widget", "cornerstone.hq"),
     ("cornerstone-gpu", "cornerstone.gpu"),
     ("cornerstone-capture", "cornerstone.capture"),
     ("cornerstone-rig", "cornerstone.rig"),
@@ -41,7 +39,6 @@ SUPERSEDED_MAP = {
     "crmne.omastats": "cornerstone.stats",
     "omarchy-dynamic-island": "cornerstone.island",
     "io.github.ncr.omaphones": "cornerstone.phones",
-    "muse-agent": "cornerstone.muse",
     "omarchy.audio": "cornerstone.audio",
 }
 
@@ -166,17 +163,10 @@ def configure_shell(profile, dry_run=False):
     # 4. Right bar: Cornerstone widgets
     for pid in ("cornerstone.panel", "cornerstone.capture", "cornerstone.worktrees",
                 "cornerstone.discord", "cornerstone.rig", "cornerstone.phones",
-                "cornerstone.muse", "cornerstone.audio"):
+                "cornerstone.audio"):
         if pid in rec["enabledPlugins"]:
             if not any(x.get("id") == pid for x in right + tray):
                 upsert_entry(right, pid, before_id="omarchy.bluetooth")
-
-    if "cornerstone.hq" in rec["enabledPlugins"]:
-        if not any(x.get("id") == "cornerstone.hq" for x in right + tray):
-            upsert_entry(right, "cornerstone.hq", after_id="cornerstone.panel")
-    else:
-        remove_entry(right, "cornerstone.hq")
-        remove_entry(tray, "cornerstone.hq")
 
     # 5. Compact bar mode on laptops / <= 1650px displays: move secondary widgets to tray drawer
     if rec["barMode"] == "compact":

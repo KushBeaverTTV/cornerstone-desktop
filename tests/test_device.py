@@ -27,14 +27,13 @@ class DeviceProfileTests(unittest.TestCase):
             "browsers": [{"id": "google-chrome"}],
             "projectRoots": ["/home/u/Projects", "/home/u/Work"],
             "hardware": {"battery": True, "wave3": False, "storageMount": False},
-            "services": {"lanMouse": True, "sunshine": False, "onedrive": False, "localStt": False, "jarvis": False, "hq": False, "clips": False, "powerProfiles": True},
+            "services": {"lanMouse": True, "sunshine": False, "onedrive": False, "localStt": False, "jarvis": False, "clips": False, "powerProfiles": True},
         }
         rec = dev.recommend(profile)
         self.assertEqual(rec["barMode"], "compact")
         self.assertEqual(rec["dictationEngine"], "mistral")
         self.assertIn("cornerstone.rig", rec["enabledPlugins"])
         self.assertIn("cornerstone.gpu", rec["disabledPlugins"])
-        self.assertIn("cornerstone.hq", rec["disabledPlugins"])
         self.assertNotIn("gpu", rec["statsTabs"].split(","))
 
     def test_amd_desktop_rig_recommendation(self):
@@ -50,13 +49,12 @@ class DeviceProfileTests(unittest.TestCase):
             "browsers": [{"id": "google-chrome"}],
             "projectRoots": ["/home/u/Projects"],
             "hardware": {"battery": False, "wave3": True, "storageMount": True},
-            "services": {"lanMouse": True, "sunshine": True, "onedrive": True, "localStt": True, "jarvis": True, "hq": True, "clips": True, "powerProfiles": False},
+            "services": {"lanMouse": True, "sunshine": True, "onedrive": True, "localStt": True, "jarvis": True, "clips": True, "powerProfiles": False},
         }
         rec = dev.recommend(profile)
         self.assertEqual(rec["barMode"], "full")
         self.assertEqual(rec["dictationEngine"], "qwen")
         self.assertIn("cornerstone.gpu", rec["enabledPlugins"])
-        self.assertIn("cornerstone.hq", rec["enabledPlugins"])
         self.assertEqual(rec["disabledPlugins"], [])
         self.assertIn("gpu", rec["statsTabs"].split(","))
 
@@ -73,12 +71,11 @@ class DeviceProfileTests(unittest.TestCase):
             "browsers": [{"id": "brave"}],
             "projectRoots": ["/home/u/Code"],
             "hardware": {"battery": True, "wave3": False, "storageMount": False},
-            "services": {"lanMouse": False, "sunshine": False, "onedrive": False, "localStt": False, "jarvis": False, "hq": False, "clips": False, "powerProfiles": True},
+            "services": {"lanMouse": False, "sunshine": False, "onedrive": False, "localStt": False, "jarvis": False, "clips": False, "powerProfiles": True},
         }
         rec = dev.recommend(profile)
         self.assertEqual(rec["barMode"], "compact")
         self.assertIn("cornerstone.gpu", rec["enabledPlugins"])
-        self.assertIn("cornerstone.hq", rec["disabledPlugins"])
         self.assertIn("gpu", rec["statsTabs"].split(","))
 
 
@@ -120,10 +117,9 @@ class ReadinessTests(unittest.TestCase):
         items = self.run_with({"wl-copy", "wtype", "pw-record", "jq", "curl", "hyprctl", "notify-send"})
         self.assertEqual(items["android"]["status"], "optional")
 
-    def test_jarvis_and_muse_are_optional_when_absent(self):
+    def test_jarvis_is_optional_when_absent(self):
         items = self.run_with(set())
         self.assertEqual(items["jarvis"]["status"], "optional")
-        self.assertEqual(items["muse"]["status"], "optional")
 
     def test_report_text_lists_missing_items(self):
         text = dev.format_readiness(self.run_with({"jq"}).values())

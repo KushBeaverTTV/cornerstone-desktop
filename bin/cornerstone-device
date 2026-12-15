@@ -37,9 +37,7 @@ CORNERSTONE_PLUGINS = [
     ("cornerstone-island", "cornerstone.island"),
     ("cornerstone-phones", "cornerstone.phones"),
     ("cornerstone-audio", "cornerstone.audio"),
-    ("cornerstone-muse", "cornerstone.muse"),
     ("cornerstone-discord", "cornerstone.discord"),
-    ("cornerstone-hq-widget", "cornerstone.hq"),
     ("cornerstone-gpu", "cornerstone.gpu"),
     ("cornerstone-capture", "cornerstone.capture"),
     ("cornerstone-rig", "cornerstone.rig"),
@@ -320,7 +318,6 @@ def recommend(profile):
         "cornerstone.island",
         "cornerstone.phones",
         "cornerstone.audio",
-        "cornerstone.muse",
         "cornerstone.discord",
         "cornerstone.capture",
         "cornerstone.worktrees",
@@ -333,11 +330,6 @@ def recommend(profile):
         enabled.append("cornerstone.gpu")
     else:
         disabled.append("cornerstone.gpu")
-
-    if services["hq"]:
-        enabled.append("cornerstone.hq")
-    else:
-        disabled.append("cornerstone.hq")
 
     stats_tabs = ["apps", "cpu"]
     if gpu["hasDiscreteVram"]:
@@ -420,14 +412,6 @@ def check_readiness(profile):
         "hint": "",
     })
 
-    muse_ok = bool(profile.get("browsers"))
-    items.append({
-        "id": "muse",
-        "label": "Muse usage meter (needs a Chromium-family browser)",
-        "status": "ready" if muse_ok else "optional",
-        "missing": [] if muse_ok else ["Chrome, Chromium, Brave, Vivaldi or Edge"],
-        "hint": "",
-    })
     return items
 
 
@@ -461,7 +445,6 @@ def build_profile():
         "onedrive": unit_exists("onedrive-mount"),
         "localStt": gpu["hasDiscreteVram"] and stt_ready,
         "jarvis": jarvis_ready,
-        "hq": unit_exists("kbp-server") or unit_exists("hq-bridge"),
         "clips": clips_unit,
         "powerProfiles": bool(shutil.which("powerprofilesctl")),
     }
