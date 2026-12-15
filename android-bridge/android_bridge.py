@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import email.parser
+import email.policy
 import hmac
 import http.server
 import io
@@ -43,6 +45,8 @@ DEFAULT_MAX_DURATION_SECONDS = 600.0
 DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 DEFAULT_TRANSCRIBER_TIMEOUT_SECONDS = 300.0
 MAX_PROFILE_BODY_BYTES = 1024 * 1024
+OPENAI_TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions"
+MAX_CHUNK_LINE_BYTES = 4096
 
 PROFILE_DOCUMENTS = {
     "vocabulary": "vocabulary.txt",
@@ -494,6 +498,33 @@ def run_dictation_transcriber(
     return result.stdout.strip()
 
 
+def extract_multipart_file(content_type: str, body: bytes) -> bytes:
+    """Return the bytes of the first non-empty ``file`` part of a multipart body.
+
+    Other form fields (model, language, languages[], response_format, prompt,
+    ...) are accepted and ignored.  Uses only the stdlib email parser.
+    """
+    if "boundary=" not in content_type.lower():
+        raise BridgeError(400, "multipart boundary is missing")
+    raw = b"Content-Type: " + content_type.encode("latin-1", "replace") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
+    try:
+        message = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
+        if not message.is_multipart():
+            raise BridgeError(400, "multipart body is malformed")
+        for part in message.iter_parts():
+            if part.get_param("name", header="content-disposition") != "file":
+                continue
+            data = part.get_payload(decode=True)
+            if data:
+                return bytes(data)
+            raise BridgeError(400, "file part is empty")
+    except BridgeError:
+        raise
+    except Exception as exc:
+        raise BridgeError(400, "multipart body is malformed") from exc
+    raise BridgeError(400, "file part is missing")
+
+
 class AndroidBridge:
     def __init__(
         self,
@@ -566,19 +597,55 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             parts[1].encode("utf-8"), self.server.bridge.token.encode("utf-8")
         )
 
-    def _require_auth(self) -> bool:
+    def _send_error_json(self, status: int, message: str, openai: bool, headers=None) -> None:
+        """Existing endpoints keep {"error": msg}; the OpenAI-compatible
+        endpoint uses {"error": {"message": msg}}."""
+        payload = {"error": {"message": message}} if openai else {"error": message}
+        self._send_json(status, payload, headers)
+
+    def _require_auth(self, openai: bool = False) -> bool:
         if self._authorized():
             return True
-        self._send_json(
-            401,
-            {"error": "unauthorized"},
-            {"WWW-Authenticate": "Bearer"},
-        )
+        self._send_error_json(401, "unauthorized", openai, {"WWW-Authenticate": "Bearer"})
         return False
 
+    def _read_chunked_body(self, max_bytes: int) -> bytes:
+        chunks = []
+        total = 0
+        while True:
+            line = self.rfile.readline(MAX_CHUNK_LINE_BYTES + 1)
+            if not line.endswith(b"\r\n") or len(line) > MAX_CHUNK_LINE_BYTES:
+                raise BridgeError(400, "malformed chunked request body")
+            size_text = line[:-2].split(b";", 1)[0].strip()
+            if not re.fullmatch(rb"[0-9a-fA-F]{1,16}", size_text):
+                raise BridgeError(400, "malformed chunked request body")
+            size = int(size_text, 16)
+            if size == 0:
+                break
+            total += size
+            if total > max_bytes:
+                raise BridgeError(413, "request body is too large")
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise BridgeError(400, "request body is truncated")
+            if self.rfile.read(2) != b"\r\n":
+                raise BridgeError(400, "malformed chunked request body")
+            chunks.append(data)
+        # Trailer section: header lines until an empty line.
+        for _ in range(100):
+            line = self.rfile.readline(MAX_CHUNK_LINE_BYTES + 1)
+            if line == b"\r\n":
+                return b"".join(chunks)
+            if not line.endswith(b"\r\n") or len(line) > MAX_CHUNK_LINE_BYTES:
+                raise BridgeError(400, "malformed chunked request body")
+        raise BridgeError(400, "malformed chunked request body")
+
     def _read_body(self, max_bytes: int) -> bytes:
-        if self.headers.get("Transfer-Encoding"):
-            raise BridgeError(400, "Transfer-Encoding is not supported")
+        transfer_encoding = self.headers.get("Transfer-Encoding")
+        if transfer_encoding:
+            if transfer_encoding.strip().lower() != "chunked":
+                raise BridgeError(400, "Transfer-Encoding is not supported")
+            return self._read_chunked_body(max_bytes)
         length_header = self.headers.get("Content-Length")
         if length_header is None:
             raise BridgeError(411, "Content-Length is required")
@@ -596,9 +663,10 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         return body
 
     def _dispatch(self, method: str) -> None:
-        if not self._require_auth():
-            return
         path = urllib.parse.urlsplit(self.path).path
+        openai = path == OPENAI_TRANSCRIPTIONS_PATH
+        if not self._require_auth(openai):
+            return
         try:
             if method == "GET" and path == "/v1/health":
                 self._send_json(200, {"ok": True, "service": "cornerstone-android-bridge"})
@@ -617,7 +685,10 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             if method == "POST" and path == "/v1/profile":
                 self._handle_profile_update()
                 return
-            self._send_json(404, {"error": "not found"})
+            if method == "POST" and openai:
+                self._handle_openai_transcription()
+                return
+            self._send_error_json(404, "not found", openai)
         except ProfileConflict as exc:
             self._send_json(
                 409,
@@ -625,10 +696,10 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 {"ETag": f'"{exc.current_profile["revision"]}"'},
             )
         except BridgeError as exc:
-            self._send_json(exc.status, {"error": exc.message})
+            self._send_error_json(exc.status, exc.message, openai)
         except Exception:
             LOG.exception("unhandled bridge request failure")
-            self._send_json(500, {"error": "internal bridge error"})
+            self._send_error_json(500, "internal bridge error", openai)
 
     def do_GET(self) -> None:
         self._dispatch("GET")
@@ -663,6 +734,34 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         finally:
             bridge._transcribe_lock.release()
 
+    def _handle_openai_transcription(self) -> None:
+        content_type = self.headers.get("Content-Type", "")
+        if content_type.split(";", 1)[0].strip().lower() != "multipart/form-data":
+            raise BridgeError(415, "Content-Type must be multipart/form-data")
+
+        bridge = self.server.bridge
+        if not bridge._transcribe_lock.acquire(blocking=False):
+            raise BridgeError(409, "another transcription is already running")
+
+        started = time.monotonic()
+        try:
+            body = self._read_body(bridge.max_upload_bytes)
+            wav_bytes = extract_multipart_file(content_type, body)
+            validate_wav(
+                wav_bytes,
+                min_duration_seconds=bridge.min_duration_seconds,
+                max_duration_seconds=bridge.max_duration_seconds,
+            )
+            request_id = str(uuid.uuid4())
+            text = bridge.transcribe(wav_bytes)
+            duration_ms = int((time.monotonic() - started) * 1000)
+            self._send_json(
+                200,
+                {"text": text, "request_id": request_id, "duration_ms": duration_ms},
+            )
+        finally:
+            bridge._transcribe_lock.release()
+
     def _handle_profile_update(self) -> None:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
@@ -681,11 +780,64 @@ def create_server(bridge: AndroidBridge, bind: str, port: int) -> BridgeHTTPServ
     return BridgeHTTPServer((bind, port), BridgeHandler, bridge)
 
 
+def parse_bind_endpoint(value: str, default_port: int) -> tuple[str, int]:
+    """Parse ``IPV4`` or ``IPV4:PORT`` into (host, port); ValueError if invalid."""
+    if not isinstance(value, str) or value.count(":") > 1:
+        raise ValueError(f"invalid bind endpoint: {value!r}")
+    host, sep, port_text = value.partition(":")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError as exc:
+        raise ValueError(f"invalid bind endpoint: {value!r}") from exc
+    if address.version != 4:
+        raise ValueError(f"bind endpoint must be IPv4: {value!r}")
+    if not sep:
+        return str(address), default_port
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise ValueError(f"invalid bind port: {value!r}")
+    port = int(port_text, 10)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"bind port must be between 1 and 65535: {value!r}")
+    return str(address), port
+
+
+def create_servers(
+    bridge: AndroidBridge,
+    bind: str,
+    port: int,
+    also_bind: list[str | tuple[str, int]] | None = None,
+) -> list[BridgeHTTPServer]:
+    """Primary server first, then one per distinct extra (host, port), all
+    sharing the same bridge (and so the same transcribe lock and profile store)."""
+    endpoints = [(bind, port)]
+    for extra in also_bind or []:
+        endpoint = (extra, port) if isinstance(extra, str) else (extra[0], extra[1])
+        if endpoint not in endpoints:
+            endpoints.append(endpoint)
+    servers = []
+    try:
+        for host, listen_port in endpoints:
+            servers.append(create_server(bridge, host, listen_port))
+    except Exception:
+        for server in servers:
+            server.server_close()
+        raise
+    return servers
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--bind",
         help="IPv4 address to bind; defaults to the Tailscale IPv4 address",
+    )
+    parser.add_argument(
+        "--also-bind",
+        action="append",
+        default=[],
+        metavar="IPV4[:PORT]",
+        help="additional IPv4 address, optionally with its own port (repeatable), "
+        "e.g. 127.0.0.1:8788 for a local dictation client; default port is --port",
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument(
@@ -749,6 +901,11 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.port <= 65535:
         LOG.error("port must be between 1 and 65535")
         return 2
+    try:
+        also_bind = [parse_bind_endpoint(extra, args.port) for extra in args.also_bind]
+    except ValueError as exc:
+        LOG.error("--also-bind: %s", exc)
+        return 2
     if args.max_upload_bytes <= 0 or args.max_duration_seconds <= 0:
         LOG.error("upload limits must be positive")
         return 2
@@ -777,7 +934,7 @@ def main(argv: list[str] | None = None) -> int:
             max_upload_bytes=args.max_upload_bytes,
             max_duration_seconds=args.max_duration_seconds,
         )
-        server = create_server(bridge, str(address), args.port)
+        servers = create_servers(bridge, str(address), args.port, also_bind)
     except (OSError, RuntimeError) as exc:
         LOG.error("cannot start bridge: %s", exc)
         return 1
@@ -787,13 +944,25 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    LOG.info("listening on %s:%d", address, server.server_address[1])
+    primary, extras = servers[0], servers[1:]
+    extra_threads = []
+    for extra in extras:
+        thread = threading.Thread(target=extra.serve_forever, daemon=True)
+        thread.start()
+        extra_threads.append(thread)
+    for server in servers:
+        LOG.info("listening on %s:%d", *server.server_address[:2])
     try:
-        server.serve_forever()
+        primary.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
+        for extra in extras:
+            extra.shutdown()
+        for thread in extra_threads:
+            thread.join(timeout=5)
+        for server in servers:
+            server.server_close()
     return 0
 
 
