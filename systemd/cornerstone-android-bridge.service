@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/Projects/cornerstone-desktop/android-bridge/android_bridge.py --port 8787
+ExecStart=/usr/bin/python3 %h/.local/share/cornerstone-desktop/android-bridge/android_bridge.py --port 8787
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=3

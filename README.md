@@ -1,27 +1,158 @@
 # Cornerstone Desktop
 
-The tools behind the Cornerstone bar plugins on Omarchy, by Kush Beaver
-Productionz. Run `./install.sh` to link them into place (or
-`./install.sh --configure` to also install/update all Cornerstone plugins and
-auto-tailor `~/.config/omarchy/shell.json` to your hardware).
+![Cornerstone Desktop](assets/banner.png)
 
-| Path | What it is |
-|---|---|
-| `bin/cornerstone-device` | Auto-discovers this PC (desktop vs laptop, Apple Silicon / AMD / NVIDIA / Intel GPU, display width, capture backend, browsers, services) and prints a JSON or `--human` profile |
-| `bin/cornerstone-sync` | Installs/updates all Cornerstone Omarchy plugins and (`--configure`) tailors `shell.json` for the detected device |
-| `bin/cornerstone-capture` | Multi-device screen recording & replay-buffer controller (`gpu-screen-recorder` on supported GPUs, Omarchy `wf-recorder` fallback on Apple Silicon / laptops) |
-| `bin/omarchy-dictation-cornerstone` (`cornerstone`) | Cornerstone dictation: local Qwen3-ASR with Whisper as referee, Mistral polish, paste. `cornerstone panic` is the emergency stop; recordings stop by themselves after 10 minutes |
-| `bin/cornerstone-jarvis` + `jarvis/jarvisd.py` | Cornerstone Jarvis: hands-free `"Hey Jarvis"` wake word (`openWakeWord`), silent local GPU STT, streaming `agy` agent bridge with persistent multi-turn history & recent thread switching (`history`, `threads`, `load`, `delete-thread`, `clear-history`), and Piper British TTS voice replies integrated into the Dynamic Island |
-| `android-bridge/` | Private Tailscale bridge that lets Cornerstone Keyboard on Android use the desktop Qwen + Whisper + Mistral dictation pipeline and sync vocabulary/replacements |
-| `bin/cornerstone-gpu-watch` | Warns when dictation uses too much GPU or runs slow |
-| `bin/app-summon` | One window per app: brings it to your workspace, closes extra copies, or launches it |
-| `bin/discord-ctl`, `bin/muse-ctl`, `bin/cornerstone-hq-open` | Window and action helpers for the Discord, Muse and HQ widgets |
-| `bin/webapp-chrome` | Opens a URL as an app window in the first installed Chromium-family browser (Chrome, Chromium, Brave, Vivaldi, Edge) |
-| `bin/taskman-end` | End task for Cornerstone Stats: ends every copy of a program, refuses desktop-critical ones |
-| `muse-agent/` | Muse quota reader: a Chrome/Chromium/Brave add-on plus its local helper. Load `usage-extension` with Load unpacked in `chrome://extensions` |
-| `systemd/` | User services installed selectively based on detected hardware (pass `--all-systemd` to copy everything) |
+Desktop tools for [Omarchy](https://github.com/omacom/omarchy): voice dictation,
+an optional "Hey Jarvis" voice assistant, screen-recording controls, and the
+helpers behind the Cornerstone bar widgets.
 
-The plugins themselves: cornerstone-stats, cornerstone-island,
-cornerstone-phones, cornerstone-audio, cornerstone-discord, cornerstone-muse,
-cornerstone-dictation, cornerstone-hq-widget, cornerstone-gpu,
-cornerstone-capture, cornerstone-rig, cornerstone-worktrees, cornerstone-parked.
+This is a personal project that is being shared as it is. Some parts need
+hardware or accounts you may not have. Each one is marked below.
+
+## Start here
+
+Check what your PC can run before you install anything. This changes nothing:
+
+```sh
+./bin/cornerstone-device --check
+```
+
+It prints what works, what is missing (with the Arch package that provides
+it), and what is optional.
+
+## What it does
+
+| Part | What it is | Needs |
+|---|---|---|
+| `cornerstone` (`bin/omarchy-dictation-cornerstone`) | Dictation: press a key, speak, the text is typed or pasted. `cornerstone panic` is the emergency stop. Recordings stop by themselves after 10 minutes. | `wl-clipboard`, `wtype`, `pipewire` (for `pw-record`), `jq`, `curl`, and a Mistral API key (see Configure) |
+| `cornerstone-jarvis` and `jarvis/` | "Hey Jarvis" wake word, spoken replies, and a command bridge to a local agent CLI. | A Python environment with the packages in `jarvis/requirements.txt`. Optional. See "Hey Jarvis" below. |
+| `cornerstone-device` | Looks at this PC (GPU, monitors, browsers, optional hardware) and reports what will work. | Nothing extra |
+| `cornerstone-capture` | Screen recording and a replay buffer. | `gpu-screen-recorder` or `wf-recorder` |
+| `cornerstone-sync` | Installs and updates the Cornerstone Omarchy bar plugins from GitHub. | The `omarchy` command |
+| `android-bridge/` | A small service that lets the Cornerstone Keyboard app on Android use this PC's speech pipeline over Tailscale. | `tailscale`, and a phone on the same tailnet. Optional. |
+| `bin/app-summon`, `bin/webapp-chrome`, `bin/taskman-end`, `bin/discord-ctl` | Window and action helpers for the bar widgets. | `hyprctl` (Hyprland), `notify-send` (`libnotify`) |
+| `bin/cornerstone-gpu-watch` | Warns when GPU use is high or dictation runs slowly. | A discrete GPU and `systemd` user timers |
+| `systemd/` | User services. `install.sh` copies only the ones this PC can use. | `systemd` user session |
+
+## Install
+
+The tools target Omarchy (Arch Linux with Hyprland). Install the packages you
+want first. Names are Arch package names:
+
+```sh
+sudo pacman -S --needed jq curl wl-clipboard wtype libnotify gpu-screen-recorder
+```
+
+Use `wf-recorder` instead of `gpu-screen-recorder` on Apple Silicon or on a PC
+without a supported GPU. `tailscale` is only needed for the Android bridge.
+`pipewire` (which provides `pw-record`) and `hyprland` (which provides
+`hyprctl`) come with Omarchy.
+
+Then:
+
+```sh
+git clone https://github.com/KushBeaverTTV/cornerstone-desktop.git
+cd cornerstone-desktop
+./install.sh --dry-run   # shows what would change, changes nothing
+./install.sh             # installs
+```
+
+`install.sh` reports what it installed, what it skipped and why, and then runs
+the same check as above. It never runs `sudo`. It does not overwrite a service
+file you already have. Run it again at any time.
+
+Options:
+
+- `--plugins`: also install and update the Cornerstone Omarchy bar plugins.
+- `--configure`: also set up `~/.config/omarchy/shell.json` for this PC (implies `--plugins`). A backup is made first.
+- `--all-systemd`: copy every service, even the ones this PC does not need.
+- `--dry-run`, `-h` / `--help`.
+
+Make sure `~/.local/bin` is on your `PATH`.
+
+## Configure
+
+**Dictation.** The default engine is `local`, which needs a local speech server.
+That server is not in this repository (see "Not finished"). To use dictation
+today, put a Mistral API key in a file or environment variable, then switch the
+engine:
+
+```sh
+mkdir -p ~/.config/omarchy/dictation-cornerstone
+printf '%s\n' 'your-key-here' > ~/.config/omarchy/dictation-cornerstone/api_key
+chmod 600 ~/.config/omarchy/dictation-cornerstone/api_key
+cornerstone engine mistral
+```
+
+`MISTRAL_API_KEY` in the environment works too. Bind a key in your Hyprland
+config to `cornerstone toggle`. Other commands: `cornerstone style natural|chat|email|code`,
+`cornerstone polish-on|polish-off`, `cornerstone config` (prints the settings).
+
+**Speech server overrides.** The optional speech services read
+`~/.config/cornerstone/dictation.env`. See
+[`systemd/cornerstone-dictation.env.example`](systemd/cornerstone-dictation.env.example).
+
+**Hey Jarvis.** Create the Python environment the service expects, then start it:
+
+```sh
+python3 -m venv ~/.local/share/cornerstone-jarvis/venv
+~/.local/share/cornerstone-jarvis/venv/bin/pip install -r jarvis/requirements.txt
+systemctl --user enable --now cornerstone-jarvis.service
+```
+
+The voice and wake-word models are downloaded separately. The official "Hey Jarvis"
+wake-word model is listed as CC BY-NC-SA 4.0, which is non-commercial (see [NOTICE.md](NOTICE.md)).
+Extra folders for an agent CLI can go in `~/.config/cornerstone/jarvis.env`.
+
+**Android bridge.** Run it with `android-bridge/android_bridge.py`. The bridge
+needs a token file (created on first run) and listens on your Tailscale address.
+Details are in [android-bridge/README.md](android-bridge/README.md).
+
+## Troubleshooting
+
+- **A part says "missing".** Run `./bin/cornerstone-device --check`. Install the package it names, then run `./install.sh` again.
+- **Dictation does nothing.** Check the engine with `cornerstone config`. If it is `local`, switch to Mistral as shown above. To stop a recording that is stuck, run `cornerstone panic`.
+- **Jarvis service does not start.** It is skipped until the Python environment exists. Check `systemctl --user status cornerstone-jarvis`.
+- **Nothing is installed to `~/.local/bin`.** Add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile.
+
+## Not finished
+
+- The local speech servers (the Whisper and Qwen services in `systemd/`) need
+  builds and model files that are not in this repository. Their units are
+  skipped until those files exist.
+- The Wispr Flow dictation engine is not included in this version.
+- The Android bridge is tested with unit tests. It has not been tested with a
+  phone on every network.
+- Jarvis is tested for its helper logic only, not for a full voice session on
+  a machine other than the author's.
+
+## Where this came from and why
+
+These tools were written for one Omarchy desktop with Hyprland, PipeWire and an
+AMD GPU, and they are being shared as they are. Where a part depends on that
+setup, the code checks for it and skips the part when it is missing, or it reads
+a setting you can change.
+
+Thanks to the projects this builds on:
+
+- [Omarchy](https://github.com/omacom/omarchy), the desktop these tools run on (MIT).
+- [openWakeWord](https://github.com/dscripka/openWakeWord), wake-word detection.
+- [Piper](https://github.com/rhasspy/piper) and [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), spoken replies.
+- [Tailscale](https://tailscale.com), for the Android bridge.
+
+Third-party licences and model terms are listed in [NOTICE.md](NOTICE.md).
+
+## Tests
+
+Run from the repository root. The Jarvis tests need `numpy` in the Python you use.
+
+```sh
+python3 -m unittest discover -s android-bridge -p 'test_*.py'
+python3 -m unittest tests/test_device.py
+python3 tests/test_jarvis.py
+(cd jarvis && python3 -m unittest discover -p 'test_*.py')
+```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

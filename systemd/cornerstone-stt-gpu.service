@@ -1,11 +1,15 @@
 [Unit]
-Description=Cornerstone GPU STT (whisper.cpp Vulkan, large-v3-turbo) on RX 7900 XT
+Description=Cornerstone GPU speech server (whisper.cpp Vulkan, large-v3-turbo)
 After=network.target
+# Needs a local whisper.cpp build with Vulkan; skipped when it is not there.
+ConditionPathExists=%h/.local/share/cornerstone/dictation/whisper.cpp/build/bin/whisper-server
 
 [Service]
 Type=simple
-WorkingDirectory=/mnt/storage/files/dictation
-ExecStart=/mnt/storage/files/dictation/whisper.cpp/build/bin/whisper-server -m /mnt/storage/files/dictation/models/ggml-large-v3-turbo.bin --host 127.0.0.1 --port 29334 -t 8 -vm /mnt/storage/files/dictation/models/ggml-silero-v6.2.0.bin
+EnvironmentFile=-%h/.config/cornerstone/dictation.env
+Environment=CORNERSTONE_DICTATION_DIR=%h/.local/share/cornerstone/dictation
+WorkingDirectory=%h/.local/share/cornerstone/dictation
+ExecStart=${CORNERSTONE_DICTATION_DIR}/whisper.cpp/build/bin/whisper-server -m ${CORNERSTONE_DICTATION_DIR}/models/ggml-large-v3-turbo.bin --host 127.0.0.1 --port 29334 -t 8 -vm ${CORNERSTONE_DICTATION_DIR}/models/ggml-silero-v6.2.0.bin
 Restart=on-failure
 RestartSec=3
 MemoryMax=8G
@@ -13,6 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only
 DevicePolicy=closed
+# Vulkan render nodes. Change these if your GPU uses other device nodes (see ls /dev/dri).
 DeviceAllow=/dev/dri/renderD128 rw
 DeviceAllow=/dev/dri/renderD129 rw
 

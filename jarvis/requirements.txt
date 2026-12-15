@@ -1,0 +1,11 @@
+# Python packages for the Hey Jarvis voice assistant (jarvis/jarvisd.py).
+# Install into the virtual environment the systemd unit expects:
+#   python3 -m venv ~/.local/share/cornerstone-jarvis/venv
+#   ~/.local/share/cornerstone-jarvis/venv/bin/pip install -r jarvis/requirements.txt
+# Versions are not pinned. The tests were run with numpy 2.5.5 only; the other
+# packages were not installed or run in this check.
+numpy
+openwakeword
+onnxruntime
+kokoro-onnx
+piper-tts

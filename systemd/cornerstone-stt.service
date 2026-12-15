@@ -1,14 +1,21 @@
 [Unit]
-Description=Cornerstone local STT (Whisper large-v3-turbo, faster-whisper CPU int8)
+Description=Cornerstone local speech server (Whisper large-v3-turbo, CPU int8)
 After=network.target
+# Skipped (not failed) when the dictation server is not installed here.
+ConditionPathExists=%h/.local/share/cornerstone/dictation/app/stt_server.py
 
 [Service]
 Type=simple
-WorkingDirectory=/mnt/storage/files/dictation
+# Optional overrides live in this file; see systemd/cornerstone-dictation.env.example.
+EnvironmentFile=-%h/.config/cornerstone/dictation.env
+Environment=CORNERSTONE_DICTATION_DIR=%h/.local/share/cornerstone/dictation
+Environment=CORNERSTONE_VOCAB_FILE=%h/.config/omarchy/dictation-cornerstone/vocabulary.txt
+Environment=CORNERSTONE_STT_THREADS=8
+WorkingDirectory=%h/.local/share/cornerstone/dictation
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HF_HUB_OFFLINE=1
 Environment=TRANSFORMERS_OFFLINE=1
-ExecStart=/mnt/storage/files/dictation/venv/bin/python /mnt/storage/files/dictation/app/stt_server.py --model-dir /mnt/storage/files/dictation/models/large-v3-turbo --vocab-file /home/kushbeaverttv/.config/omarchy/dictation-cornerstone/vocabulary.txt --port 29333 --threads 24
+ExecStart=${CORNERSTONE_DICTATION_DIR}/venv/bin/python ${CORNERSTONE_DICTATION_DIR}/app/stt_server.py --model-dir ${CORNERSTONE_DICTATION_DIR}/models/large-v3-turbo --vocab-file ${CORNERSTONE_VOCAB_FILE} --port 29333 --threads ${CORNERSTONE_STT_THREADS}
 Restart=on-failure
 RestartSec=3
 MemoryMax=8G

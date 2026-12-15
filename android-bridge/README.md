@@ -11,7 +11,7 @@ backend remains responsible for its own credentials and model calls.
 ## Run
 
 ```bash
-cd /home/kushbeaverttv/Projects/cornerstone-desktop/android-bridge
+cd ~/.local/share/cornerstone-desktop/android-bridge
 python3 android_bridge.py
 ```
 
@@ -25,7 +25,7 @@ with a random bearer token and mode `0600`. The token is never printed or writte
 to normal logs. Read it locally when pairing the Android app:
 
 ```bash
-python3 -c 'import json; print(json.load(open("/home/kushbeaverttv/.config/cornerstone-android-bridge/config.json"))["token"])'
+python3 -c 'import json, os; print(json.load(open(os.path.expanduser("~/.config/cornerstone-android-bridge/config.json")))["token"])'
 ```
 
 To override the detected Tailscale address, or to test on loopback:
@@ -40,6 +40,7 @@ Useful options:
 --config PATH                    private token config
 --dictation-config-dir PATH      Cornerstone config/profile directory
 --dictation-bin PATH             existing dictation backend
+--also-bind IPV4[:PORT]          extra IPv4 (and optional port) to listen on (repeatable)
 --port PORT                      default 8787
 --max-duration-seconds SECONDS   default 600
 --max-upload-bytes BYTES         default 20 MiB
@@ -90,6 +91,31 @@ Success response:
   "duration_ms": 1234
 }
 ```
+
+### `POST /v1/audio/transcriptions` (OpenAI-compatible, for dictation clients)
+
+Lets any app with an "OpenAI-compatible" dictation provider use the same
+pipeline. Same bearer auth, `multipart/form-data` body (Content-Length or
+`Transfer-Encoding: chunked`), with the WAV in the `file` part. Other form
+fields (`model`, `language`, `languages[]`, `response_format`, `prompt`) are
+accepted and ignored. The WAV rules, size limit and one-at-a-time lock are the
+same as `/v1/transcribe`; the success body is the same JSON (`text`, ...).
+
+Errors on this endpoint use the OpenAI shape `{"error": {"message": "..."}}`;
+all other endpoints keep `{"error": "..."}`.
+
+To let an app on this PC reach the bridge over loopback while it also listens on
+Tailscale, add `--also-bind IPV4[:PORT]` (repeatable; the port defaults to
+`--port`). It shares the same bridge and lock. If something else already uses
+`127.0.0.1:8787` (for example another local service), give the extra address its
+own port:
+
+```bash
+python3 android_bridge.py --also-bind 127.0.0.1:8788
+```
+
+Then point the app at `http://127.0.0.1:8788/v1` with the bridge token as the key.
+Android keeps using the Tailscale address on port 8787.
 
 ### `GET /v1/profile`
 
@@ -155,7 +181,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/Projects/cornerstone-desktop/android-bridge/android_bridge.py --port 8787
+ExecStart=/usr/bin/python3 %h/.local/share/cornerstone-desktop/android-bridge/android_bridge.py --port 8787
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=3
@@ -194,6 +220,6 @@ The tests use temporary directories and a fake transcriber; they do not call the
 real speech services or read real credentials.
 
 ```bash
-cd /home/kushbeaverttv/Projects/cornerstone-desktop/android-bridge
+cd ~/.local/share/cornerstone-desktop/android-bridge
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_android_bridge.py
 ```

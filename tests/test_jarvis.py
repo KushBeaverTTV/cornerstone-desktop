@@ -4,7 +4,9 @@ import importlib.util
 import os
 import sys
 
-DAEMON_PATH = os.path.expanduser("~/.local/share/cornerstone-jarvis/jarvisd.py")
+# Load the daemon from this checkout, not from an installed copy.
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DAEMON_PATH = os.path.join(REPO, "jarvis", "jarvisd.py")
 spec = importlib.util.spec_from_file_location("jarvisd", DAEMON_PATH)
 jarvisd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(jarvisd)

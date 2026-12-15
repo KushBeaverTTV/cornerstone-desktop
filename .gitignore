@@ -1,3 +1,5 @@
-muse-agent/ext-key.pem
+# Signing keys and packed extensions never belong in the repository.
+*.pem
+*.crx
 __pycache__/
 *.bak*
